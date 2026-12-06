@@ -26,7 +26,7 @@ The first run downloads PlatformIO's SimAVR package and a Homebrew libelf bottle
 - Boot/recovery with KID selected, including an attempted KID transition before RC arming completes.
 - Neutral SW1 pulses during cold start, as observed on the FS-R11P with the TX off and its LED slow-flashing, are rejected as invalid.
 - VR1 = 0 with a displaced throttle.
-- Pedal pressed during KID arming.
+- KID arming blocked while the pedal is held in either direction and allowed after release.
 - Independent loss of CH1, CH2, CH3 and CH6.
 - SW3 telemetry for three pulse widths, with CH5 optional for arming and failsafe.
 - KID selected while the TX is off, including pedals pressed during recovery.

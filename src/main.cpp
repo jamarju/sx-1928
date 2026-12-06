@@ -50,6 +50,7 @@ void loop() {
   // Read onboard control states
   bool rev_pedal = get_rev_pedal();
   bool fwd_pedal = get_fwd_pedal();
+  const bool pedal_pressed = rev_pedal || fwd_pedal;
   
   // Common state transitions (apply to all states)
   if (!tx_powered_on) {
@@ -96,7 +97,7 @@ void loop() {
 
     case ARMING_KID_CONTROL:
       ramp_motors(0);
-      if (!rev_pedal && !fwd_pedal && stopped) {
+      if (stopped && !pedal_pressed) {
         control_mode = KID_CONTROL;
       }
       break;

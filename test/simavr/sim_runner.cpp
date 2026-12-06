@@ -374,16 +374,22 @@ void test_arming_zero_limit(Simulation &sim) {
 
 void test_arming_kid_pedal_blocked(Simulation &sim) {
   arm_rc(sim);
-  sim.pedal(true, true);
-  sim.set(Simulation::TAKEOVER, 2000);
-  sim.run_ms(1200);
-  expect_state(sim, Simulation::ARM_KID);
-  expect_stopped(sim);
+  for (bool forward : {true, false}) {
+    sim.pedal(forward, true);
+    sim.set(Simulation::TAKEOVER, 2000);
+    sim.run_ms(1200);
+    expect_state(sim, Simulation::ARM_KID);
+    expect_stopped(sim);
 
-  sim.pedal(true, false);
-  sim.run_ms(50);
-  expect_state(sim, Simulation::KID);
-  expect_stopped(sim);
+    sim.pedal(forward, false);
+    sim.run_ms(50);
+    expect_state(sim, Simulation::KID);
+    expect_stopped(sim);
+
+    sim.set(Simulation::TAKEOVER, 1000);
+    sim.run_ms(100);
+    expect_state(sim, Simulation::RC);
+  }
 }
 
 void failsafe_channel(Simulation &sim, Simulation::Channel channel) {

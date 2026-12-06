@@ -175,7 +175,7 @@ Turn on the transmitter first. The car must arm in RC mode before it can move or
   1. Set SW1 out/off to take control in RC mode.
   2. Center the throttle trigger. Arming checks trigger neutral even when VR1 is set to zero.
 
-Repeat RC arming after power-up or signal recovery. Once armed, use Futaba Switch B down or FlySky SW1 in/on to switch to pedal control.
+Repeat RC arming after power-up or signal recovery. Once armed, use Futaba Switch B down or FlySky SW1 in/on to select KID. KID arms once the drive command reaches zero and the pedal is released. The direction lever can stay in either position.
 
 
 # State Machine

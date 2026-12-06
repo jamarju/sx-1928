@@ -14,7 +14,7 @@ stateDiagram-v2
         ARMING_REMOTE_CONTROL --> REMOTE_CONTROL: Drive zero, RC selected, RC ready
         REMOTE_CONTROL --> SWITCHING_TO_KID_CONTROL: Select KID
         SWITCHING_TO_KID_CONTROL --> ARMING_KID_CONTROL: Drive zero
-        ARMING_KID_CONTROL --> KID_CONTROL: Drive zero and FWD/REV inactive
+        ARMING_KID_CONTROL --> KID_CONTROL: Drive zero and pedal released
         KID_CONTROL --> SWITCHING_TO_REMOTE_CONTROL: Select RC
         ARMING_KID_CONTROL --> SWITCHING_TO_REMOTE_CONTROL: Select RC
         SWITCHING_TO_KID_CONTROL --> SWITCHING_TO_REMOTE_CONTROL: Select RC
@@ -29,7 +29,7 @@ The outer group shares the `is_tx_on()` check. The seven named states inside and
 - **Takeover changes** take priority over the per-state checks. A change to RC or KID first selects that mode's switching state. If drive is already zero, that switching state advances to arming in the same loop iteration. In `ARMING_REMOTE_CONTROL`, changing the switch to KID leaves the state waiting for RC selection.
 - **Drive zero** means the ramped drive command is zero. In `WAIT_TX`, switching and arming, the firmware targets zero drive and disables steering while it remains in those states.
 - **RC ready** means the FlySky trigger is within 25 μs of its calibrated center, regardless of VR1, or the Futaba throttle command is zero with reverse off.
-- **FWD and REV** are two inputs wired through the same physical pedal. Releasing it normally makes both inputs inactive, which KID arming checks.
+- **Pedal released** means both `FWD` and `REV` inputs are inactive. Both are wired through the same pedal, so releasing it satisfies this check in either direction lever position.
 - **Emergency stop** immediately zeros drive and disables steering. While latched, the loop skips state transitions until reset. Starting FlySky calibration also zeros drive and disables steering immediately and holds the machine in `WAIT_TX` until calibration ends.
 
 ## RC and KID drive control
