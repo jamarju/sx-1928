@@ -134,15 +134,23 @@ This is the relevant configuration for the Futaba T7C transmitter.
 
 ## FlySky FS-G7P+
 
-Keep PWM output and the default steering/throttle directions and endpoints. In `AUX.CH`, assign `CH3 = SW1`, `CH6 = VR1` and optionally `CH5 = SW3`.
+Keep the default steering/throttle directions and endpoints.
 
-### Bind in ANT 2 WAY and update firmware
+- Press the center button to open the main menu.
+  - `AUX.CH`
+    - `CH3` → `SW1` for RC/pedal takeover.
+    - `CH5` → `SW3` for optional diagnostics only.
+    - `CH6` → `VR1` for the speed limit.
+  - `RX SET`
+    - `BIND SET`
+      - `RF STD` → `ANT 2 WAY` so FlySky Assistant can see the receiver.
+      - `OUTPUT` → a PWM mode such as `PWM/IBUS`.
+      - `BINDING` → `START` with the wheels raised and the car off. Hold **BIND** on the receiver while powering on the car. Release when the LED flashes quickly. A solid LED confirms the bind.
+    - `FAILSAFE`
+      - `I-BUS/PPM/PWM` → `OFF` so pulses stop on signal loss.
 
-1. With the wheels raised and the car off, set `RX SET > BIND SET > RF STD` to `ANT 2 WAY` and select `START`.
-2. Hold **BIND** on the receiver while powering on the car. Release when the LED flashes quickly. A solid LED confirms the bind.
-3. Connect the transmitter to the computer by USB. In [FlySky Assistant](https://assistant.flyskytech.com/#/home), connect the transmitter and update the FS-R11P under **Receiver**.
-
-Set `RX SET > FAILSAFE > PWM` to `OFF` so pulses stop on signal loss. Test TX power-off with the wheels raised after binding, updating firmware or changing receiver settings.
+To update the bound FS-R11P, connect the transmitter over USB and select **Receiver** in [FlySky Assistant](https://assistant.flyskytech.com/#/home).
+Test TX power-off with the wheels raised after binding, updating firmware or changing receiver settings.
 
 ### FlySky EEPROM calibration
 
