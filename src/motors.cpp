@@ -109,6 +109,13 @@ void stop_motors() {
   update_motors(0);
 }
 
+// Unused. Kept as a reference for the drive driver's high-impedance coast mode.
+void disable_motors() {
+  digitalWrite(A1_PIN, HIGH);
+  digitalWrite(A2_PIN, HIGH);
+  OCR2A = 255;
+}
+
 static void update_motors(int16_t speed) {
   // Simply apply the requested speed and direction - no business logic
   
