@@ -180,9 +180,7 @@ Repeat RC arming after power-up or signal recovery. Once armed, use Futaba Switc
 
 # State Machine
 
-![State Machine](doc/img/mermaid-diagram-2025-11-18-002224.png)
-
-See [state_machine.md](doc/state_machine.md) for the state machine diagram and descriptions.
+[State diagram and transition descriptions](doc/state_machine.md)
 
 # Safety features
 

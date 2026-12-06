@@ -11,17 +11,27 @@ config:
 ---
 stateDiagram-v2
     [*] --> WAIT_TX: Boot
-    
-    WAIT_TX --> ARMING_REMOTE_CONTROL: Four valid channels and takeover=RC
-    ARMING_REMOTE_CONTROL --> REMOTE_CONTROL: Motor stopped, throttle neutral, Futaba reverse OFF
-    REMOTE_CONTROL --> SWITCHING_TO_KID_CONTROL: Takeover to KID
-    SWITCHING_TO_KID_CONTROL --> ARMING_KID_CONTROL: Motor stopped
-    ARMING_KID_CONTROL --> KID_CONTROL: Pedals released
-    KID_CONTROL --> SWITCHING_TO_REMOTE_CONTROL: Takeover to RC
-    ARMING_KID_CONTROL --> SWITCHING_TO_REMOTE_CONTROL: Takeover to RC
-    SWITCHING_TO_KID_CONTROL --> SWITCHING_TO_REMOTE_CONTROL: Takeover to RC
-    SWITCHING_TO_REMOTE_CONTROL --> SWITCHING_TO_KID_CONTROL: Takeover to KID
-    SWITCHING_TO_REMOTE_CONTROL --> ARMING_REMOTE_CONTROL: Motor stopped
+
+    WAIT_TX --> TX_ON: Valid signal and RC selected
+    TX_ON --> WAIT_TX: Signal unavailable
+
+    state TX_ON {
+        direction LR
+        [*] --> RC_MODE: Enter at RC arming
+        RC_MODE --> KID_MODE: Select KID while switching to RC or driving in RC
+        KID_MODE --> RC_MODE: Select RC and enter at RC switching
+
+        state RC_MODE {
+            SWITCHING_TO_REMOTE_CONTROL --> ARMING_REMOTE_CONTROL: Drive stopped
+            ARMING_REMOTE_CONTROL --> REMOTE_CONTROL: Stopped, RC selected, throttle at rest
+        }
+
+        state KID_MODE {
+            [*] --> SWITCHING_TO_KID_CONTROL
+            SWITCHING_TO_KID_CONTROL --> ARMING_KID_CONTROL: Drive stopped
+            ARMING_KID_CONTROL --> KID_CONTROL: Stopped and both pedals released
+        }
+    }
 ```
 
 ## State Descriptions
@@ -32,15 +42,15 @@ stateDiagram-v2
   - Boot (initial state)
   - Any state (when TX signal is lost)
 - **Transitions**:
-  - TX powered on (all 4 channels active) → `ARMING_REMOTE_CONTROL`
+  - Valid TX signal and RC selected → `ARMING_REMOTE_CONTROL`
 
 ### ARMING_REMOTE_CONTROL
-- **Purpose**: Safety check before entering RC control mode. System waits for operator to set safe input conditions (RC selected, raw throttle neutral and, on Futaba, no reverse) before allowing RC control. This arming must complete before KID mode is allowed after boot or TX recovery.
+- **Purpose**: Safety check before entering RC control mode. FlySky requires the trigger centered, even when VR1 is at zero. Futaba requires the throttle stick fully down and reverse off.
 - **Previous state/s**:
-  - `WAIT_TX` (when TX powers on)
+  - `WAIT_TX` (valid TX signal and RC selected)
   - `SWITCHING_TO_REMOTE_CONTROL` (when motors fully stopped)
 - **Transitions**:
-  - Raw throttle neutral AND (Futaba only) reverse switch OFF AND motors stopped AND takeover switch == RC → `REMOTE_CONTROL`
+  - Throttle at rest AND (Futaba only) reverse switch OFF AND drive stopped AND RC selected → `REMOTE_CONTROL`
   - Takeover switch changed to KID → remain in `ARMING_REMOTE_CONTROL` until RC arming completes
   - TX signal lost → `WAIT_TX`
 
