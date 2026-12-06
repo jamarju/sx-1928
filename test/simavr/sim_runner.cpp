@@ -237,6 +237,15 @@ void expect_steering_disabled(Simulation &sim) {
   }
 }
 
+void expect_debug_output(Simulation &sim, char key, const char *expected) {
+  size_t before = sim.serial_output().size();
+  sim.serial(key);
+  sim.run_ms(150);
+  if (sim.serial_output().find(expected, before) == std::string::npos) {
+    throw Failure(std::string("expected debug output containing ") + expected + " | " + sim.serial_output().substr(before));
+  }
+}
+
 void boot(Simulation &sim) {
   sim.run_ms(50);
   expect_state(sim, Simulation::WAIT_TX);
@@ -544,6 +553,17 @@ void test_futaba_controls(Simulation &sim) {
   expect_state(sim, Simulation::ARM_RC);
   expect_stopped(sim);
 
+  expect_debug_output(sim, 'h', "5 - Toggle CH5 (reverse) receiver info");
+  expect_debug_output(sim, '5', "5:REV   ");
+  size_t reverse_label = sim.serial_output().rfind("5:REV");
+  unsigned reverse_pulse;
+  char reverse_state[4];
+  if (std::sscanf(sim.serial_output().c_str() + reverse_label, "5:REV %uus (%3s", &reverse_pulse, reverse_state) != 2 ||
+      abs((int)reverse_pulse - 1900) > 16 || std::strcmp(reverse_state, "ON") != 0) {
+    throw Failure("expected Futaba reverse diagnostics to show ON");
+  }
+  sim.serial('5');
+
   sim.set(Simulation::SPEED, 1100);
   sim.run_ms(50);
   expect_state(sim, Simulation::RC);
@@ -571,6 +591,20 @@ void test_futaba_controls(Simulation &sim) {
 
 void test_sw3_telemetry_only(Simulation &sim) {
   arm_rc(sim);
+  expect_debug_output(sim, 'h', "6 - Toggle CH6 (VR1/speed limit) receiver info");
+  expect_debug_output(sim, 'c', "C:RC");
+  expect_debug_output(sim, '6', "C:RC      | 6:VR1 ");
+  size_t vr1_label = sim.serial_output().rfind("6:VR1");
+  unsigned vr1_pulse, speed_limit;
+  if (std::sscanf(sim.serial_output().c_str() + vr1_label, "6:VR1 %uus (%u)", &vr1_pulse, &speed_limit) != 2 ||
+      abs((int)vr1_pulse - 900) > 16 || speed_limit < 250 || speed_limit > 254) {
+    throw Failure("expected VR1 diagnostics with a valid pulse and speed limit");
+  }
+  for (char key : {'c', '6'}) {
+    sim.serial(key);
+    sim.run_ms(10);
+  }
+
   sim.serial('5');
   sim.run_ms(110);
   if (sim.serial_output().find("5:SW3   N/A") == std::string::npos) {

@@ -1,5 +1,5 @@
-#include "receiver_control.h"
-#include "receiver_pwm.h"
+#include "receiver_common.h"
+#include "debug.h"
 #include <avr/interrupt.h>
 #include <util/atomic.h>
 
@@ -131,3 +131,32 @@ bool read_pwm_receiver() {
 uint16_t get_raw_steering() { return receiver_pulses[STEERING]; }
 uint16_t get_raw_throttle() { return receiver_pulses[THROTTLE]; }
 uint16_t get_raw_takeover() { return receiver_pulses[TAKEOVER]; }
+
+static uint8_t debug_channels;
+
+void toggle_receiver_debug_channel(char key) {
+  if (key >= '1' && key <= '7') debug_channels ^= _BV(key - '1');
+}
+
+bool begin_receiver_debug_channel(char key, bool &has_fields) {
+  if (!(debug_channels & _BV(key - '1'))) return false;
+  begin_debug_field(has_fields);
+  return true;
+}
+
+void print_receiver_debug_number(PGM_P label, uint16_t pulse, int16_t value, uint8_t columns) {
+  char text[24];
+  if (is_tx_on()) {
+    PGM_P format = columns == 4 ? PSTR("%S %4uus (%4d)") : PSTR("%S %4uus (%3d)");
+    snprintf_P(text, sizeof(text), format, label, pulse, value);
+  } else {
+    snprintf_P(text, sizeof(text), PSTR("%S %4uus (N/A)"), label, pulse);
+  }
+  Serial.print(text);
+}
+
+void print_receiver_debug_switch(PGM_P label, uint16_t pulse, PGM_P value) {
+  char text[24];
+  snprintf_P(text, sizeof(text), PSTR("%S %4uus (%S)"), label, pulse, is_tx_on() ? value : PSTR("N/A"));
+  Serial.print(text);
+}

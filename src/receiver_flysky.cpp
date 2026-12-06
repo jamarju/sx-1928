@@ -1,5 +1,6 @@
-#include "receiver_flysky.h"
-#include "receiver_pwm.h"
+#include "receiver_common.h"
+#include "debug.h"
+#include "main.h"
 #include "motors.h"
 #include <EEPROM.h>
 
@@ -51,18 +52,7 @@ static void print_calibration() {
   Serial.println(calibration.speed_max);
 }
 
-void setup_receiver() {
-  uint16_t magic;
-  Calibration stored;
-  EEPROM.get(0, magic);
-  EEPROM.get(sizeof(magic), stored);
-  if (magic == CALIBRATION_MAGIC && valid_calibration(stored)) calibration = stored;
-  setup_pwm_receiver();
-  print_calibration();
-}
-
-uint16_t get_raw_max_throttle() { return receiver_pulses[AUXILIARY]; }
-uint16_t get_raw_sw3() { return receiver_pulses[SW3]; }
+static uint16_t get_raw_max_throttle() { return receiver_pulses[AUXILIARY]; }
 
 static long map_clamped(long value, long in_min, long in_max, long out_min, long out_max) {
   long mapped = map(value, in_min, in_max, out_min, out_max);
@@ -115,7 +105,7 @@ static void sample_calibration() {
   sampled.speed_max = max(sampled.speed_max, speed);
 }
 
-void process_receiver_command(char cmd) {
+static void process_calibration_command(char cmd) {
   if (cmd == 'K') {
     if (calibrating) Serial.println(F("Calibration cancelled; previous values kept"));
     calibrating = false;
@@ -164,3 +154,61 @@ void update_receiver() {
 }
 
 bool is_tx_on() { return channels_active && !calibrating; }
+
+static void print_debug_help() {
+  Serial.print(F(
+    "1 - Toggle CH1 (steer) receiver info\n"
+    "2 - Toggle CH2 (throttle) receiver info\n"
+    "3 - Toggle CH3 (SW1/takeover) receiver info\n"
+    "5 - Toggle CH5 (SW3) pulse width\n"
+    "6 - Toggle CH6 (VR1/speed limit) receiver info\n"
+    "k - Start/save EEPROM calibration (motors disabled)\n"
+    "K - Cancel calibration\n"
+  ));
+}
+
+static void handle_debug_command(char cmd) {
+  if (cmd == 'k' || cmd == 'K') {
+    if (!emergency_stop) process_calibration_command(cmd);
+  } else {
+    toggle_receiver_debug_channel(cmd);
+  }
+}
+
+static void print_receiver_status(bool &has_fields) {
+  if (begin_receiver_debug_channel('1', has_fields)) {
+    print_receiver_debug_number(PSTR("1:STEER"), get_raw_steering(), get_steering());
+  }
+  if (begin_receiver_debug_channel('2', has_fields)) {
+    print_receiver_debug_number(PSTR("2:THROT"), get_raw_throttle(), get_throttle(), 4);
+  }
+  if (begin_receiver_debug_channel('6', has_fields)) {
+    print_receiver_debug_number(PSTR("6:VR1  "), get_raw_max_throttle(), get_max_throttle());
+  }
+  if (begin_receiver_debug_channel('5', has_fields)) {
+    Serial.print(F("5:SW3   "));
+    uint16_t pulse = receiver_pulses[SW3];
+    if (pulse) {
+      Serial.print(pulse);
+      Serial.print(F("us"));
+    } else {
+      Serial.print(F("N/A"));
+    }
+  }
+  if (begin_receiver_debug_channel('3', has_fields)) {
+    print_receiver_debug_switch(PSTR("3:TAKEO"), get_raw_takeover(), get_takeover() ? PSTR("RC ") : PSTR("KID"));
+  }
+}
+
+void setup_receiver() {
+  static constexpr DebugHooks hooks{print_debug_help, handle_debug_command, print_receiver_status};
+  register_debug_hooks(hooks);
+
+  uint16_t magic;
+  Calibration stored;
+  EEPROM.get(0, magic);
+  EEPROM.get(sizeof(magic), stored);
+  if (magic == CALIBRATION_MAGIC && valid_calibration(stored)) calibration = stored;
+  setup_pwm_receiver();
+  print_calibration();
+}
