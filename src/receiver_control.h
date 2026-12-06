@@ -1,5 +1,5 @@
-#ifndef RECEIVER_H
-#define RECEIVER_H
+#ifndef RECEIVER_CONTROL_H
+#define RECEIVER_CONTROL_H
 
 #include <Arduino.h>
 
@@ -10,14 +10,6 @@ bool is_tx_on();
 uint16_t get_raw_steering();
 uint16_t get_raw_throttle();
 uint16_t get_raw_takeover();
-#ifdef RX_FLYSKY
-uint16_t get_raw_max_throttle();
-uint16_t get_raw_sw3();
-void process_receiver_command(char cmd);
-#else
-uint16_t get_raw_reverse();
-bool get_reverse();
-#endif
 
 uint8_t get_steering();      // 0–255
 int16_t get_throttle();      // Signed motor command

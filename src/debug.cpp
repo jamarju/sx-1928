@@ -1,5 +1,9 @@
 #include "debug.h"
-#include "receiver.h"
+#ifdef RX_FLYSKY
+#include "receiver_flysky.h"
+#else
+#include "receiver_futaba.h"
+#endif
 #include "motors.h"
 #include "main.h"
 #include "version.h"

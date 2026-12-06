@@ -96,7 +96,7 @@ def main() -> int:
     parser.add_argument("--futaba", action="store_true", help="run the Futaba receiver smoke test")
     parser.add_argument("tests", nargs="*", help="test names (default: all for the selected receiver)")
     args = parser.parse_args()
-    environment = "megaatmega2560" if args.futaba else "megaatmega2560_flysky"
+    environment = "megaatmega2560_futaba" if args.futaba else "megaatmega2560_flysky"
 
     WORK.mkdir(parents=True, exist_ok=True)
     pio = pio_executable()

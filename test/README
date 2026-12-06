@@ -15,7 +15,7 @@ python3 test/simavr/run.py control_forward recovery_kid_requires_rc
 python3 test/simavr/run.py --futaba
 ```
 
-The runner builds `megaatmega2560_flysky`, starts each test with a fresh simulated AVR, prints expected/actual diagnostics on failure, and writes `.pio/simavr/results.xml`. The Futaba smoke test uses `megaatmega2560` and writes `.pio/simavr/results-futaba.xml`. The exit status is nonzero if any test fails.
+The runner builds `megaatmega2560_flysky`, starts each test with a fresh simulated AVR, prints expected/actual diagnostics on failure, and writes `.pio/simavr/results.xml`. The Futaba smoke test uses `megaatmega2560_futaba` and writes `.pio/simavr/results-futaba.xml`. The exit status is nonzero if any test fails.
 
 The first run downloads PlatformIO's SimAVR package and a Homebrew libelf bottle into `.pio`; it does not install either package globally.
 

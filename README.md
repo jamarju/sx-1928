@@ -2,7 +2,7 @@
 
 ![SX-1928](doc/img/sx1928.jpg)
 
-Control board replacement for the SX-1928 ride-on car, aka "Clash" aka "Challenger" based on a **Robotdyn Mega 2560 Pro** Arduino board. It supports either a **Futaba R617FS** (default build) or a **FlySky FS-G7P+ / FS-R11P** receiver.
+Control board replacement for the SX-1928 ride-on car, aka "Clash" aka "Challenger" based on a **Robotdyn Mega 2560 Pro** Arduino board. It supports either a **Futaba R617FS** or a **FlySky FS-G7P+ / FS-R11P** receiver.
 
 The original SX-1928 controller board had several shortcomings:
 
@@ -21,15 +21,14 @@ I replaced the original controller with an Arduino Mega 2560 Pro and a Futaba R6
 
 # Firmware builds
 
-The default PlatformIO environment retains the Futaba driver. Select the FlySky driver with the `RX_FLYSKY` build flag through its environment:
+Select the PlatformIO environment for your receiver.
 
 ```sh
-pio run -e megaatmega2560                  # Futaba
+pio run -e megaatmega2560_futaba           # Futaba R617FS
 pio run -e megaatmega2560_flysky           # FlySky FS-G7P+ / FS-R11P
-pio run -e megaatmega2560_flysky -t upload
 ```
 
-Only one receiver driver is compiled into each firmware image.
+Add `-t upload` to the selected command to flash the Arduino.
 
 ## SimAVR integration tests
 
@@ -164,19 +163,19 @@ Documented defaults (900/1500/2100 μs) are used until calibration is saved. Cal
 
 The saved values survive power cycles. Invalid or cancelled calibration retains the previous values. After calibration, turn VR1 fully down and verify zero drive with the wheels raised in both RC and pedal modes.
 
-# Arming procedude
+# Arming procedure
 
-The car always starts in RC (remote control) mode and requires an arming sequence before it will respond to any controls:
+Turn on the transmitter first. The car must arm in RC mode before it can move or switch to pedal control.
 
-1. **Power on transmitter** - Turn on the TX first
-2. **Take control** - Switch B up (RC/takeover mode)
-3. **Forward mode** - Switch G forward 
-4. **Zero throttle** - Pull throttle stick fully down to 0
-5. **Armed** - Car is now ready to drive
+- **Futaba T7C**
+  1. Move Switch B up to take control in RC mode.
+  2. Move Switch G forward.
+  3. Pull the throttle stick fully down to zero.
+- **FlySky FS-G7P+**
+  1. Set SW1 out/off to take control in RC mode.
+  2. Center the throttle trigger. Arming checks trigger neutral even when VR1 is set to zero.
 
-For FlySky, use SW1 out/off for RC and center the throttle trigger; there is no forward-switch step. Arming checks the raw trigger neutral even when VR1 is set to zero. After boot or TX signal recovery, this RC arming must complete before kid mode can be selected, even if SW1 was moved while the TX was off.
-
-Once armed, you can control the car via RC or switch to kid control mode (Futaba Switch B down / FlySky SW1 in). The car will not move until this arming sequence is completed.
+Repeat RC arming after power-up or signal recovery. Once armed, use Futaba Switch B down or FlySky SW1 in/on to switch to pedal control.
 
 
 # State Machine
@@ -192,12 +191,7 @@ See [state_machine.md](doc/state_machine.md) for the state machine diagram and d
   - Note the car does not have mechanical brakes! This is a simple electrical brake that uses the back EMF of the motors to brake the car and only works in relatively flat terrain.
 - **Acceleration**: motors ramp up linearly to full speed in 5.0 seconds, and ramp down to 0 speed in 1.0 second to prevent passengers from being thrown forward/backward. Actual ramp rates are definable in `RAMP_UP_RATE` and `RAMP_DN_RATE`.
 - **Reversing while moving**: if you accidentally or intentionally reverse while the car is moving, the car will first slow down to a full stop and then ramp up in the opposite direction.
-- **Kid control disabled by default**: car starts in RC (takeover) mode after the TX is powered on and the arming sequence is completed. Only then can you switch to kid control mode turning switch B down.
-- **Arming procedure**: the car won't move until the arming sequence is completed:
-  - Turn switch B up to take over (RC mode).
-  - Turn switch G forward (forward mode).
-  - Pull throttle stick down to 0.
-  - Arming is completed, now you can control the car with the transmitter or switch to kid control mode turning switch B down.
+- **RC arming required**. The car must arm before it can move or switch to pedal control. [Arming procedure](#arming-procedure)
 - **Signal loss**: the car stops if the receiver signal is lost.
   - FlySky: configure PWM failsafe `OFF` so channel pulses stop. The firmware requires steering, throttle, SW1 and VR1 activity and enters `WAIT_TX` after 100 ms without a complete pulse on any required channel. An invalid pulse width also enters `WAIT_TX`. The FS-R11P can emit neutral pulses during a cold start even with its LED slow-flashing; therefore SW1 values strictly between 1200 and 1800 μs are rejected instead of being interpreted as RC/KID. Test both cold start and TX power-off with the wheels off the ground.
   - Futaba: fail-safe mode must be configured in the transmitter as described above.

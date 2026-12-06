@@ -1,6 +1,4 @@
-#include "receiver.h"
-#ifdef RX_FLYSKY
-
+#include "receiver_flysky.h"
 #include "receiver_pwm.h"
 #include "motors.h"
 #include <EEPROM.h>
@@ -166,5 +164,3 @@ void update_receiver() {
 }
 
 bool is_tx_on() { return channels_active && !calibrating; }
-
-#endif  // RX_FLYSKY
