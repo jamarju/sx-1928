@@ -1,11 +1,55 @@
+# SimAVR integration tests
 
-This directory is intended for PlatformIO Test Runner and project tests.
+The FlySky integration suite runs the **production firmware ELF/HEX** in SimAVR. A native host runner injects 20 ms PWM frames into the actual Mega 2560 pin IRQs and inspects the control state, motor direction pins and `OCR2A/B` registers. No receiver or motor logic is reimplemented in the test runner.
 
-Unit Testing is a software testing method by which individual units of
-source code, sets of one or more MCU program modules together with associated
-control data, usage procedures, and operating procedures, are tested to
-determine whether they are fit for use. Unit testing finds problems early
-in the development cycle.
+Run all tests:
 
-More information about PlatformIO Unit Testing:
-- https://docs.platformio.org/en/latest/advanced/unit-testing/index.html
+```sh
+python3 test/simavr/run.py
+```
+
+Run selected tests:
+
+```sh
+python3 test/simavr/run.py control_forward recovery_kid_requires_rc
+```
+
+The runner builds `megaatmega2560_flysky`, starts each test with a fresh simulated AVR, prints expected/actual diagnostics on failure, and writes `.pio/simavr/results.xml`. Its exit status is nonzero if any test fails.
+
+The first run downloads PlatformIO's SimAVR package and a Homebrew libelf bottle into `.pio`; it does not install either package globally.
+
+## Current coverage
+
+- Forward, reverse, left and right control.
+- Arming blocked by non-neutral throttle in either direction.
+- Boot/recovery with KID selected, including an attempted KID transition before RC arming completes.
+- Neutral SW1 pulses during cold start, as observed on the FS-R11P with the TX off and its LED slow-flashing, are rejected as invalid.
+- VR1 = 0 with a displaced throttle.
+- Pedal pressed during KID arming.
+- Independent loss of CH1, CH2, CH3 and CH6.
+- KID selected while the TX is off, including pedals pressed during recovery.
+- Incomplete pulses during signal recovery.
+- Clean-PWM measurement stability: Input Capture channels must remain within 1 μs; external-interrupt channels have a bounded 16 μs allowance for ISR latency. The runner prints the observed ranges.
+
+SimAVR 1.8 does not faithfully model Timer2 phase-correct PWM waveforms. The tests therefore assert the **OCR register values and direction pins**, not the generated output waveforms. Physical receiver failsafe behavior, wiring, actual wheel movement and steering direction still require guided hardware tests.
+
+# Guided hardware tests
+
+Support the car with all wheels off the ground and keep the area clear. For the USB adapter used by this board, connect USB **with the car switched off first**, then power the car; connecting USB after car power-up may leave the adapter undetected. Start with pedals released, throttle centered and the TX off, then run:
+
+```sh
+~/.platformio/penv/bin/python3 test/guided/run.py
+```
+
+Use `--port /dev/cu.usbserial-210` if automatic port detection is not sufficient. The assistant enables the existing debug telemetry and guides these tests:
+
+1. Initial `WAIT_TX` and stationary outputs.
+2. Arming blocked with full throttle.
+3. Forward, reverse, left and right.
+4. Forward pedal in KID mode.
+5. Emergency stop when the TX is switched off.
+6. TX recovery with KID selected and a pedal pressed, requiring RC arming before KID control.
+
+Follow the on-screen instructions and answer `S` (yes) or `N` (no). Any mismatch, unexpected output or timeout aborts the sequence. The assistant sends `X`, which latches the firmware's emergency stop: drive output is set to zero immediately, steering is disabled and a reset is required before operating again. Abort is considered confirmed only when the Arduino prints its emergency-stop acknowledgment; otherwise the assistant instructs you to cut car power.
+
+Reports are written to `.pio/guided/report-YYYYMMDD-HHMMSS.txt`. After an abort, correct the problem and reset the Arduino before starting another run.

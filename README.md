@@ -2,7 +2,7 @@
 
 ![SX-1928](doc/img/sx1928.jpg)
 
-Control board replacement for the SX-1928 ride-on car, aka "Clash" aka "Challenger" based on a **Futaba R617FS** and a **Robotdyn Mega 2560 Pro** Arduino board.
+Control board replacement for the SX-1928 ride-on car, aka "Clash" aka "Challenger" based on a **Robotdyn Mega 2560 Pro** Arduino board. It supports either a **Futaba R617FS** (default build) or a **FlySky FS-G7P+ / FS-R11P** receiver.
 
 The original SX-1928 controller board had several shortcomings:
 
@@ -16,12 +16,40 @@ I replaced the original controller with an Arduino Mega 2560 Pro and a Futaba R6
 - Fine-grained speed and steering control using the transmitter's analog sticks.
 - Configurable acceleration/deceleration profiles prevent sudden speed changes.
 - Kid/RC mode switching: the car can be controlled by the transmitter or by the kids using the pedal.
-- Adjustable maximum pedal speed via the transmitter throttle stick.
+- Adjustable maximum pedal speed via the Futaba throttle stick or FlySky VR1 knob.
 - RC arming procedure prevents the car from moving unless authorized by the parent.
+
+# Firmware builds
+
+The default PlatformIO environment retains the Futaba driver. Select the FlySky driver with the `RX_FLYSKY` build flag through its environment:
+
+```sh
+pio run -e megaatmega2560                  # Futaba
+pio run -e megaatmega2560_flysky           # FlySky FS-G7P+ / FS-R11P
+pio run -e megaatmega2560_flysky -t upload
+```
+
+Only one receiver driver is compiled into each firmware image.
+
+## SimAVR integration tests
+
+```sh
+python3 test/simavr/run.py
+```
+
+This executes the production FlySky firmware in SimAVR, injects receiver PWM signals and checks arming, basic control, per-channel failsafe and TX recovery behavior against the control state, direction pins and `OCR2A/B`. See [test/README](test/README) for coverage and individual test selection.
+
+With the wheels off the ground, guided hardware tests are available through:
+
+```sh
+~/.platformio/penv/bin/python3 test/guided/run.py
+```
+
+The serial command `X` immediately latches emergency stop (zero drive and disabled steering) until the Arduino is reset.
 
 # Hardware Setup
 
-- Receiver: Futaba R617FS (7-channel PWM output)
+- Receiver: Futaba R617FS (7-channel PWM output), or FlySky FS-R11P with FS-G7P+
 - Arduino: Robotdyn Mega 2560 Pro
 - 100A DC motor drive module: https://aliexpress.com/item/1005005925917904.html
 - 1x 24V 40A 4-pin automotive relay: https://www.amazon.es/dp/B0CJHQN6TY
@@ -38,6 +66,8 @@ Alternatively, 2x 24V 40A 5-pin relays can be used instead of 1x each.
 
 ## Receiver Input Pins
 
+### Futaba R617FS
+
 | Receiver Channel | Function      | Arduino Pin | Method           | Signal Type | Range/Logic |
 |------------------|---------------|-------------|------------------|-------------|-------------|
 | **CH1**          | Steering      | **Pin 48**  | Input Capture    | Analog      | 1100-1900μs → 0-255 |
@@ -45,6 +75,19 @@ Alternatively, 2x 24V 40A 5-pin relays can be used instead of 1x each.
 | **CH5**          | Reverse       | **Pin 2**   | External Int     | Digital     | >1500μs = ON, ≤1500μs = OFF |
 | **CH6**          | Wired, ignored | **Pin 18**  | Not read         | Analog      | Unused |
 | **CH7**          | Takeover      | **Pin 3**   | External Int     | Digital     | ≤1500μs = ON, >1500μs = OFF |
+
+### FlySky FS-R11P
+
+Use the standard CH1/CH2 controls and assign **CH3 = SW1** and **CH6 = VR1** under `AUX.CH` if they are not already assigned. No endpoint changes are needed.
+
+| Receiver Channel | TX control | Function | Arduino Pin | Method |
+|------------------|------------|----------|-------------|--------|
+| **CH1** | Steering wheel | Steering | **Pin 48** | Timer5 Input Capture |
+| **CH2** | Throttle trigger | Signed throttle, neutral = 0 | **Pin 49** | Timer4 Input Capture |
+| **CH3** | SW1 | Out/off = RC; in/on = pedal | **Pin 3** | INT5 |
+| **CH6** | VR1 | Maximum speed in RC and pedal modes | **Pin 18** | INT3 |
+
+Pin 2 and Futaba CH5 are not used by the FlySky driver. The trigger commands reverse directly below neutral; there is no separate reverse switch. VR1 is intentionally inverted in the driver to match its physical speed-control direction. VR1 = 0 inhibits throttle in both control modes, while the existing acceleration/deceleration ramps remain active.
 
 ## Motor Control Output Pins
 
@@ -76,6 +119,8 @@ All switches are active-low: pins float when inactive and pull to GND when activ
 
 # TX configuration
 
+## Futaba T7C
+
 This is the relevant configuration for the Futaba T7C transmitter.
 
 - Hold `Mode/Page` 
@@ -85,6 +130,24 @@ This is the relevant configuration for the Futaba T7C transmitter.
   - `REVERSE`: set all channels to normal `NOR`.
   - `TH-CUT`: you can assign one of the switches to cut the throttle to 0. Or just disable it by seeting it to `INH`.
   - `FAIL SAFE`: make throttle (CH3) go to 0 when the signal is lost: dial up to set `F/S`, then pull throttle stick down to 0, then push dial 1 sec to save the stick position as the failsafe position. Verify that it works by shutting down the transmitter and checking that the throttle goes to 0.
+
+## FlySky FS-G7P+
+
+Keep PWM output, steering/throttle direction and endpoints at their defaults. Under `AUX.CH`, verify that **CH3 uses SW1** and **CH6 uses VR1**; assign them if necessary. Set `RX SET > FAILSAFE > PWM: OFF`. Do **not** use failsafe `ON`: fixed PWM values would look like a live transmitter to the Arduino.
+
+**Failsafe is mandatory:** with the car supported so its wheels cannot touch the ground, turn the transmitter off while testing. Loss of any required channel for 100 ms enters `WAIT_TX` and ramps the motor to zero. Repeat this test after binding, changing receiver settings, or updating firmware.
+
+### FlySky EEPROM calibration
+
+Documented defaults (900/1500/2100 μs) are used until calibration is saved. Calibration is explicit and only writes EEPROM after valid travel and neutral values are observed:
+
+1. Support the car with its wheels off the ground and open the 115200 baud serial monitor.
+2. Power on the TX and send `k`. The firmware holds the safe `WAIT_TX` state during calibration.
+3. Move steering and throttle through their full travel in both directions, and VR1 through its full range.
+4. Release steering and throttle so both are centered, then send `k` to validate and save. Send `K` instead to cancel.
+5. Verify the printed values. Use debug keys `1`, `2`, `3` and `6` to inspect CH1, CH2, SW1 and VR1 respectively.
+
+The saved values survive power cycles. Invalid or cancelled calibration retains the previous values.
 
 # Arming procedude
 
@@ -96,7 +159,9 @@ The car always starts in RC (remote control) mode and requires an arming sequenc
 4. **Zero throttle** - Pull throttle stick fully down to 0
 5. **Armed** - Car is now ready to drive
 
-Once armed, you can control the car via RC or switch to kid control mode (Switch B down). The car will not move until this arming sequence is completed.
+For FlySky, use SW1 out/off for RC and center the throttle trigger; there is no forward-switch step. Arming checks the raw trigger neutral even when VR1 is set to zero. After boot or TX signal recovery, this RC arming must complete before kid mode can be selected, even if SW1 was moved while the TX was off.
+
+Once armed, you can control the car via RC or switch to kid control mode (Futaba Switch B down / FlySky SW1 in). The car will not move until this arming sequence is completed.
 
 
 # State Machine
@@ -118,8 +183,9 @@ See [state_machine.md](doc/state_machine.md) for the state machine diagram and d
   - Turn switch G forward (forward mode).
   - Pull throttle stick down to 0.
   - Arming is completed, now you can control the car with the transmitter or switch to kid control mode turning switch B down.
-- **Signal loss**: the car stops if the receiver signal is lost. 
-  - Note: fail-safe mode must be configured in the transmitter! See instructions above. 
+- **Signal loss**: the car stops if the receiver signal is lost.
+  - FlySky: configure PWM failsafe `OFF` (or retain `NOT SET`) so channel pulses stop. The firmware requires steering, throttle, SW1 and VR1 activity and enters `WAIT_TX` after 100 ms without any required channel. The FS-R11P can emit neutral pulses during a cold start even with its LED slow-flashing; therefore neutral SW1 values (1200-1800 μs) are rejected as invalid instead of being interpreted as RC/KID. Test both cold start and TX power-off with the wheels off the ground.
+  - Futaba: fail-safe mode must be configured in the transmitter as described above.
   - Note: The Futaba T7C / R617FS pair don't have a way to notify signal loss. When configured in fail-safe mode, they will simply pull the throttle to 0 and all other channels keep their last value.
 - **Steering dead zone**: the steering stick has a dead zone around the center position to prevent motor movement when the stick is in the center position.
 - **Steering hold**: the steering motor operates at a speed proportional to the stick position, i.e., the car turns faster the more you move the stick. However, since the steering motor lacks endstop switches or position feedback, the motor switches to "hold" mode after 2 seconds to prevent overheating and mechanical stress. In hold mode, the motor uses only 5% PWM power to maintain position without generating excessive heat.

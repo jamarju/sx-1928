@@ -51,10 +51,19 @@ void print_help() {
     "t - Toggle throttle info (target, current, A1, A2, OCR2A)\n"
     "s - Toggle steering info\n"
     "1 - Toggle CH1 (steer) receiver info\n"
+#ifdef RX_FLYSKY
+    "2 - Toggle CH2 (throttle) receiver info\n"
+    "3 - Toggle CH3 (SW1/takeover) receiver info\n"
+    "6 - Toggle CH6 (VR1/speed limit) receiver info\n"
+    "k - Start/save EEPROM calibration (motors disabled)\n"
+    "K - Cancel calibration\n"
+#else
     "3 - Toggle CH3 (throttle) receiver info\n"
     "5 - Toggle CH5 (reverse) receiver info\n"
     "7 - Toggle CH7 (takeover) receiver info\n"
+#endif
     "SPACE - Pause/resume debug output\n"
+    "X - Emergency stop (latched until reset)\n"
     "h - Show this help\n"
   ));
 }
@@ -68,10 +77,24 @@ void process_debug_input() {
     case 't': debug_flags.throttle = !debug_flags.throttle; break;
     case 's': debug_flags.steering = !debug_flags.steering; break;
     case '1': debug_flags.ch1 = !debug_flags.ch1; break;
+#ifdef RX_FLYSKY
+    case '2': debug_flags.ch3 = !debug_flags.ch3; break;
+    case '3': debug_flags.ch7 = !debug_flags.ch7; break;
+    case '6': debug_flags.ch5 = !debug_flags.ch5; break;
+    case 'k':
+    case 'K': process_receiver_command(cmd); break;
+#else
     case '3': debug_flags.ch3 = !debug_flags.ch3; break;
     case '5': debug_flags.ch5 = !debug_flags.ch5; break;
     case '7': debug_flags.ch7 = !debug_flags.ch7; break;
+#endif
     case ' ': debug_paused = !debug_paused; break;
+    case 'X':
+      emergency_stop = true;
+      update_motors(0);
+      disable_steering();
+      Serial.println(F("EMERGENCY STOP: outputs disabled; reset required"));
+      break;
     case 'h':
     case 'H':
     case '?':
@@ -121,9 +144,7 @@ void print_debug_status() {
   if (debug_flags.throttle) {
     if (need_separator) Serial.print(F(" | "));
     int16_t ramped = get_ramped_speed();
-    uint8_t throttle_target = get_throttle();
-    bool reverse = get_reverse();
-    int16_t target_signed = reverse ? -throttle_target : throttle_target;
+    int16_t target_signed = get_throttle();
     uint8_t a1 = digitalRead(22);
     uint8_t a2 = digitalRead(23);
     sprintf(buf, "T:tgt=%4d cur=%4d A%d%d OCR2A=%3d", 
@@ -158,37 +179,55 @@ void print_debug_status() {
     need_separator = true;
   }
   
-  // CH3 - Throttle
+  // Throttle
   if (debug_flags.ch3) {
     if (need_separator) Serial.print(F(" | "));
+#ifdef RX_FLYSKY
+    const char *label = "2:THROT";
+#else
+    const char *label = "3:THROT";
+#endif
     if (tx_on) {
-      sprintf(buf, "3:THROT %4uus (%3d)", get_raw_throttle(), get_throttle());
+      sprintf(buf, "%s %4uus (%4d)", label, get_raw_throttle(), get_throttle());
     } else {
-      sprintf(buf, "3:THROT %4uus (N/A)", get_raw_throttle());
+      sprintf(buf, "%s %4uus (N/A)", label, get_raw_throttle());
     }
     Serial.print(buf);
     need_separator = true;
   }
-  
-  // CH5 - Reverse
+
+  // Futaba reverse switch / FlySky VR1 speed limit
   if (debug_flags.ch5) {
     if (need_separator) Serial.print(F(" | "));
+#ifdef RX_FLYSKY
+    if (tx_on) {
+      sprintf(buf, "6:VR1   %4uus (%3u)", get_raw_max_throttle(), get_max_throttle());
+    } else {
+      sprintf(buf, "6:VR1   %4uus (N/A)", get_raw_max_throttle());
+    }
+#else
     if (tx_on) {
       sprintf(buf, "5:REV   %4uus (%s)", get_raw_reverse(), get_reverse() ? "ON " : "OFF");
     } else {
       sprintf(buf, "5:REV   %4uus (N/A)", get_raw_reverse());
     }
+#endif
     Serial.print(buf);
     need_separator = true;
   }
-  
-  // CH7 - Takeover
+
+  // Takeover
   if (debug_flags.ch7) {
     if (need_separator) Serial.print(F(" | "));
+#ifdef RX_FLYSKY
+    const char *label = "3:TAKEO";
+#else
+    const char *label = "7:TAKEO";
+#endif
     if (tx_on) {
-      sprintf(buf, "7:TAKEO %4uus (%s)", get_raw_takeover(), get_takeover() ? "RC " : "KID");
+      sprintf(buf, "%s %4uus (%s)", label, get_raw_takeover(), get_takeover() ? "RC " : "KID");
     } else {
-      sprintf(buf, "7:TAKEO %4uus (N/A)", get_raw_takeover());
+      sprintf(buf, "%s %4uus (N/A)", label, get_raw_takeover());
     }
     Serial.print(buf);
   }

@@ -16,6 +16,7 @@ enum ControlMode {
 
 // Global control mode state (accessible from debug.cpp)
 extern ControlMode control_mode;
+extern bool emergency_stop;
 
 #endif // MAIN_H
 

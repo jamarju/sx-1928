@@ -47,13 +47,13 @@ stateDiagram-v2
   - TX powered on (all 4 channels active) → `ARMING_REMOTE_CONTROL`
 
 ### ARMING_REMOTE_CONTROL
-- **Purpose**: Safety check before entering RC control mode. System waits for operator to set safe input conditions (throttle at zero, no reverse) before allowing RC control. Car always boots into this mode for safety.
+- **Purpose**: Safety check before entering RC control mode. System waits for operator to set safe input conditions (RC selected, raw throttle neutral and, on Futaba, no reverse) before allowing RC control. Car always boots into this mode for safety, and this arming must complete before KID mode is allowed after boot or TX recovery.
 - **Previous state/s**:
   - `WAIT_TX` (when TX powers on)
   - `SWITCHING_TO_REMOTE_CONTROL` (when motors fully stopped)
 - **Transitions**:
-  - Throttle == 0 AND reverse switch OFF AND motors stopped AND takeover switch == RC → `REMOTE_CONTROL`
-  - Takeover switch changed to KID → `SWITCHING_TO_KID_CONTROL`
+  - Raw throttle neutral AND (Futaba only) reverse switch OFF AND motors stopped AND takeover switch == RC → `REMOTE_CONTROL`
+  - Takeover switch changed to KID → remain in `ARMING_REMOTE_CONTROL` until RC arming completes
   - TX signal lost → `WAIT_TX`
 
 ### ARMING_KID_CONTROL
@@ -96,7 +96,7 @@ stateDiagram-v2
   - TX signal lost → `WAIT_TX`
 
 ### KID_CONTROL
-- **Purpose**: Active kid control operation. Kid has control via pedals (FWD/REV) and speed selector. Steering is controlled by RC transmitter (allows parent to steer). The RC throttle stick sets the maximum pedal speed, so pulling the throttle down commands zero speed.
+- **Purpose**: Active kid control operation. Kid has control via pedals (FWD/REV) and speed selector. Steering is controlled by RC transmitter (allows parent to steer). The receiver driver's speed-limit input sets maximum pedal speed: the Futaba throttle stick or FlySky VR1 knob. A zero limit commands zero speed.
 - **Previous state/s**:
   - `ARMING_KID_CONTROL` (successfully armed)
 - **Transitions**:
@@ -114,7 +114,7 @@ These transitions override all state-specific transitions:
 2. **Takeover Change** (checked second): Most states → `SWITCHING_TO_*`
    - Condition: Takeover switch position changes from previous loop
    - Direction: RC mode → `SWITCHING_TO_REMOTE_CONTROL`, KID mode → `SWITCHING_TO_KID_CONTROL`
-   - Exception: Not checked in `WAIT_TX` state
+   - Exceptions: Not checked in `WAIT_TX` or `ARMING_REMOTE_CONTROL`; RC arming must complete after boot/recovery before KID mode is allowed
 
 ## Safety Features
 

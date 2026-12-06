@@ -1,4 +1,6 @@
 #include "receiver.h"
+#ifndef RX_FLYSKY
+
 #include <avr/io.h>
 #include <avr/interrupt.h>
 
@@ -165,6 +167,10 @@ uint16_t get_raw_takeover() {
   return takeover_us;
 }
 
+uint16_t get_raw_max_throttle() {
+  return throttle_us;  // Futaba uses the throttle stick as the pedal speed limit
+}
+
 // Safe mapping function using Arduino's map() with clamping and optional inversion
 static uint8_t safe_map_to_255(uint16_t pulse_us, uint16_t min_us, uint16_t max_us, bool invert) {
   long mapped = map((long)pulse_us, min_us, max_us, 0L, 255L);  // Use Arduino's map() for safe arithmetic
@@ -184,8 +190,25 @@ uint8_t get_steering() {
   return safe_map_to_255(steering_us, 1100, 1900, false);
 }
 
-uint8_t get_throttle() {
+static uint8_t get_throttle_magnitude() {
   return safe_map_to_255(throttle_us, 1100, 1900, true);  // Inverted: 1100μs→255, 1900μs→0
+}
+
+int16_t get_throttle() {
+  int16_t throttle = get_throttle_magnitude();
+  return get_reverse() ? -throttle : throttle;
+}
+
+uint8_t get_max_throttle() {
+  return get_throttle_magnitude();
+}
+
+bool is_throttle_neutral() {
+  return get_throttle_magnitude() == 0;
+}
+
+void process_receiver_command(char cmd) {
+  (void)cmd;  // Calibration is only needed by the FlySky driver
 }
 
 bool get_reverse() {
@@ -220,3 +243,5 @@ bool is_tx_on() {
   interrupts();
   return all_active;
 }
+
+#endif  // RX_FLYSKY
