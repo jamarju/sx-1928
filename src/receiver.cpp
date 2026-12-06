@@ -15,14 +15,14 @@ struct PulseCapture {
   bool high;
 };
 
-static volatile PulseCapture captures[CHANNEL_COUNT];
-uint16_t receiver_pulses[CHANNEL_COUNT];
+static volatile PulseCapture captures[PWM_INPUT_COUNT];
+uint16_t receiver_pulses[PWM_INPUT_COUNT];
 
 // Arduino AVR updates this clock in the Timer0 ISR. Capture ISRs already run atomically.
 extern "C" volatile unsigned long timer0_millis;
 
-static inline __attribute__((always_inline)) void capture_edge(PwmChannel channel, uint16_t ticks, bool rising) {
-  volatile PulseCapture &pulse = captures[channel];
+static inline __attribute__((always_inline)) void capture_edge(PwmInput input, uint16_t ticks, bool rising) {
+  volatile PulseCapture &pulse = captures[input];
   // Only short intervals are needed. The main loop clears expired samples.
   const volatile uint8_t *clock = reinterpret_cast<const volatile uint8_t *>(&timer0_millis);
   uint8_t low = clock[0];
@@ -43,7 +43,7 @@ ISR(TIMER4_CAPT_vect) {
   bool rising = TCCR4B & _BV(ICES4);
   TCCR4B ^= _BV(ICES4);
   TIFR4 = _BV(ICF4);
-  capture_edge(THROTTLE, ticks, rising);
+  capture_edge(PWM_D49, ticks, rising);
 }
 
 ISR(TIMER5_CAPT_vect) {
@@ -51,31 +51,25 @@ ISR(TIMER5_CAPT_vect) {
   bool rising = TCCR5B & _BV(ICES5);
   TCCR5B ^= _BV(ICES5);
   TIFR5 = _BV(ICF5);
-  capture_edge(STEERING, ticks, rising);
+  capture_edge(PWM_D48, ticks, rising);
 }
 
 ISR(INT5_vect) {
   uint16_t ticks = TCNT1;
-  capture_edge(TAKEOVER, ticks, PINE & _BV(PE5));
+  capture_edge(PWM_D3, ticks, PINE & _BV(PE5));
 }
 
-#ifdef RX_FLYSKY
 ISR(INT3_vect) {
   uint16_t ticks = TCNT1;
-  capture_edge(AUXILIARY, ticks, PIND & _BV(PD3));
+  capture_edge(PWM_D18, ticks, PIND & _BV(PD3));
 }
-#endif
 
 ISR(INT4_vect) {
   uint16_t ticks = TCNT1;
-#ifdef RX_FLYSKY
-  capture_edge(SW3, ticks, PINE & _BV(PE4));
-#else
-  capture_edge(AUXILIARY, ticks, PINE & _BV(PE4));
-#endif
+  capture_edge(PWM_D2, ticks, PINE & _BV(PE4));
 }
 
-void setup_pwm_receiver() {
+void setup_pwm_receiver(uint8_t extra_interrupts) {
   pinMode(48, INPUT);  // Steering, ICP5
   pinMode(49, INPUT);  // Throttle, ICP4
   pinMode(3, INPUT);   // Takeover, INT5
@@ -94,24 +88,17 @@ void setup_pwm_receiver() {
   TIMSK5 |= _BV(ICIE5);
 
   EICRB = _BV(ISC50) | _BV(ISC40);  // Interrupt on both edges
-#ifdef RX_FLYSKY
-  pinMode(2, INPUT_PULLUP);  // Optional SW3 signal, INT4
-  pinMode(18, INPUT);  // VR1, INT3
-  EICRA = _BV(ISC30);
-  EIFR = _BV(INTF5) | _BV(INTF4) | _BV(INTF3);
-  EIMSK = _BV(INT5) | _BV(INT4) | _BV(INT3);
-#else
-  pinMode(2, INPUT);   // Reverse, INT4
-  EIFR = _BV(INTF5) | _BV(INTF4);
-  EIMSK = _BV(INT5) | _BV(INT4);
-#endif
+  if (extra_interrupts & _BV(INT3)) EICRA = _BV(ISC30);
+  uint8_t enabled = _BV(INT5) | extra_interrupts;
+  EIFR = enabled;  // The pending flags and enable mask use the same bit positions.
+  EIMSK = enabled;
 }
 
-bool read_pwm_receiver() {
+bool read_pwm_receiver(PwmInput required_aux) {
   uint16_t now = millis();
-  bool active = true;
-  for (uint8_t channel = 0; channel < CHANNEL_COUNT; ++channel) {
-    volatile PulseCapture &pulse = captures[channel];
+  // Both drivers use D2. D18 is the last slot and is only sampled when required.
+  for (uint8_t input = 0; input <= required_aux; ++input) {
+    volatile PulseCapture &pulse = captures[input];
     uint16_t width;
     ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
       // A capture between millis() and this read can be newer than now.
@@ -122,15 +109,15 @@ bool read_pwm_receiver() {
       width = pulse.width_ticks;
     }
     width = width >= 2 * PWM_MIN_US && width <= 2 * PWM_MAX_US ? (width + 1U) >> 1 : 0;
-    receiver_pulses[channel] = width;
-    active &= channel > AUXILIARY || width != 0;  // SW3 is telemetry only
+    receiver_pulses[input] = width;
   }
-  return active;
+  return receiver_pulses[PWM_D48] && receiver_pulses[PWM_D49] &&
+         receiver_pulses[PWM_D3] && receiver_pulses[required_aux];
 }
 
-uint16_t get_raw_steering() { return receiver_pulses[STEERING]; }
-uint16_t get_raw_throttle() { return receiver_pulses[THROTTLE]; }
-uint16_t get_raw_takeover() { return receiver_pulses[TAKEOVER]; }
+uint16_t get_raw_steering() { return receiver_pulses[PWM_D48]; }
+uint16_t get_raw_throttle() { return receiver_pulses[PWM_D49]; }
+uint16_t get_raw_takeover() { return receiver_pulses[PWM_D3]; }
 
 static uint8_t debug_channels;
 

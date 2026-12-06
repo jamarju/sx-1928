@@ -123,7 +123,8 @@ def main() -> int:
     nm = avr_nm()
     address = symbol_address(build / "firmware.elf", nm, "control_mode")
     raw_base = symbol_address(build / "firmware.elf", nm, "receiver_pulses")
-    raw_addresses = [raw_base + 2 * channel for channel in range(4)]
+    # Capture slots are D48, D49, D3, D2 and D18. The required fourth input varies by receiver.
+    raw_addresses = [raw_base + 2 * slot for slot in (0, 1, 2, 3 if args.futaba else 4)]
     names = subprocess.check_output([str(runner), "--list"], text=True).splitlines()
     names = [name for name in names if name.startswith("futaba_") == args.futaba]
     requested = set(args.tests)

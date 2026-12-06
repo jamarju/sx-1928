@@ -13,18 +13,14 @@ uint8_t get_max_throttle();
 bool ready_to_arm_rc();
 bool get_takeover();  // true = RC mode, false = KID mode
 
-// Shared capture and validated pulse snapshot.
-enum PwmChannel {
-  STEERING, THROTTLE, TAKEOVER, AUXILIARY,
-#ifdef RX_FLYSKY
-  SW3,
-#endif
-  CHANNEL_COUNT
+// Capture slots are named for Arduino pins, independent of receiver channels.
+enum PwmInput {
+  PWM_D48, PWM_D49, PWM_D3, PWM_D2, PWM_D18, PWM_INPUT_COUNT
 };
-extern uint16_t receiver_pulses[CHANNEL_COUNT];
+extern uint16_t receiver_pulses[PWM_INPUT_COUNT];
 
-void setup_pwm_receiver();
-bool read_pwm_receiver();
+void setup_pwm_receiver(uint8_t extra_interrupts);
+bool read_pwm_receiver(PwmInput required_aux);
 uint16_t get_raw_steering();
 uint16_t get_raw_throttle();
 uint16_t get_raw_takeover();

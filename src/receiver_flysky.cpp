@@ -52,7 +52,7 @@ static void print_calibration() {
   Serial.println(calibration.speed_max);
 }
 
-static uint16_t get_raw_max_throttle() { return receiver_pulses[AUXILIARY]; }
+static uint16_t get_raw_max_throttle() { return receiver_pulses[PWM_D18]; }
 
 static long map_clamped(long value, long in_min, long in_max, long out_min, long out_max) {
   long mapped = map(value, in_min, in_max, out_min, out_max);
@@ -147,7 +147,7 @@ static void process_calibration_command(char cmd) {
 }
 
 void update_receiver() {
-  bool pulses_valid = read_pwm_receiver();
+  bool pulses_valid = read_pwm_receiver(PWM_D18);
   // The R11P can output neutral SW1 pulses before it links to the transmitter.
   channels_active = pulses_valid && (get_takeover() || get_raw_takeover() >= 1800);
   if (calibrating && channels_active) sample_calibration();
@@ -187,7 +187,7 @@ static void print_receiver_status(bool &has_fields) {
   }
   if (begin_receiver_debug_channel('5', has_fields)) {
     Serial.print(F("5:SW3   "));
-    uint16_t pulse = receiver_pulses[SW3];
+    uint16_t pulse = receiver_pulses[PWM_D2];
     if (pulse) {
       Serial.print(pulse);
       Serial.print(F("us"));
@@ -209,6 +209,8 @@ void setup_receiver() {
   EEPROM.get(0, magic);
   EEPROM.get(sizeof(magic), stored);
   if (magic == CALIBRATION_MAGIC && valid_calibration(stored)) calibration = stored;
-  setup_pwm_receiver();
+  pinMode(2, INPUT_PULLUP);  // Optional SW3, INT4
+  pinMode(18, INPUT);        // VR1, INT3
+  setup_pwm_receiver(_BV(INT4) | _BV(INT3));
   print_calibration();
 }

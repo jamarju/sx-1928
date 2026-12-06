@@ -3,10 +3,10 @@
 
 static bool tx_on;
 
-void update_receiver() { tx_on = read_pwm_receiver(); }
+void update_receiver() { tx_on = read_pwm_receiver(PWM_D2); }
 bool is_tx_on() { return tx_on; }
 
-static uint16_t get_raw_reverse() { return receiver_pulses[AUXILIARY]; }
+static uint16_t get_raw_reverse() { return receiver_pulses[PWM_D2]; }
 static bool get_reverse() { return get_raw_reverse() > 1500; }
 bool get_takeover() { return get_raw_takeover() < 1600; }
 
@@ -50,5 +50,6 @@ static void print_receiver_status(bool &has_fields) {
 void setup_receiver() {
   static constexpr DebugHooks hooks{print_debug_help, toggle_receiver_debug_channel, print_receiver_status};
   register_debug_hooks(hooks);
-  setup_pwm_receiver();
+  pinMode(2, INPUT);  // Reverse, INT4
+  setup_pwm_receiver(_BV(INT4));
 }
