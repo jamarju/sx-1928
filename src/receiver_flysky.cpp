@@ -64,6 +64,7 @@ void setup_receiver() {
 }
 
 uint16_t get_raw_max_throttle() { return receiver_pulses[AUXILIARY]; }
+uint16_t get_raw_sw3() { return receiver_pulses[SW3]; }
 
 static long map_clamped(long value, long in_min, long in_max, long out_min, long out_max) {
   long mapped = map(value, in_min, in_max, out_min, out_max);

@@ -18,7 +18,8 @@ static struct {
   uint8_t raw_throttle : 1;
   uint8_t raw_aux : 1;
   uint8_t raw_takeover : 1;
-} debug_flags = {0, 0, 0, 0, 0, 0, 0};
+  uint8_t raw_sw3 : 1;
+} debug_flags = {};
 
 // Master pause flag
 static bool debug_paused = false;
@@ -54,6 +55,7 @@ void print_help() {
 #ifdef RX_FLYSKY
     "2 - Toggle CH2 (throttle) receiver info\n"
     "3 - Toggle CH3 (SW1/takeover) receiver info\n"
+    "5 - Toggle CH5 (SW3) pulse width\n"
     "6 - Toggle CH6 (VR1/speed limit) receiver info\n"
     "k - Start/save EEPROM calibration (motors disabled)\n"
     "K - Cancel calibration\n"
@@ -80,6 +82,7 @@ void process_debug_input() {
 #ifdef RX_FLYSKY
     case '2': debug_flags.raw_throttle = !debug_flags.raw_throttle; break;
     case '3': debug_flags.raw_takeover = !debug_flags.raw_takeover; break;
+    case '5': debug_flags.raw_sw3 = !debug_flags.raw_sw3; break;
     case '6': debug_flags.raw_aux = !debug_flags.raw_aux; break;
     case 'k':
     case 'K': if (!emergency_stop) process_receiver_command(cmd); break;
@@ -116,7 +119,7 @@ void print_debug_status() {
   // Check if any debug output is enabled
   if (!debug_flags.control_mode && !debug_flags.throttle && !debug_flags.steering &&
       !debug_flags.raw_steering && !debug_flags.raw_throttle && !debug_flags.raw_aux &&
-      !debug_flags.raw_takeover) {
+      !debug_flags.raw_takeover && !debug_flags.raw_sw3) {
     return;
   }
   
@@ -215,6 +218,21 @@ void print_debug_status() {
     Serial.print(buf);
     need_separator = true;
   }
+
+#ifdef RX_FLYSKY
+  if (debug_flags.raw_sw3) {
+    if (need_separator) Serial.print(F(" | "));
+    Serial.print(F("5:SW3   "));
+    uint16_t pulse = get_raw_sw3();
+    if (pulse) {
+      Serial.print(pulse);
+      Serial.print(F("us"));
+    } else {
+      Serial.print(F("N/A"));
+    }
+    need_separator = true;
+  }
+#endif
 
   // Takeover
   if (debug_flags.raw_takeover) {

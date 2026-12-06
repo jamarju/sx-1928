@@ -12,6 +12,7 @@ uint16_t get_raw_throttle();
 uint16_t get_raw_takeover();
 #ifdef RX_FLYSKY
 uint16_t get_raw_max_throttle();
+uint16_t get_raw_sw3();
 void process_receiver_command(char cmd);
 #else
 uint16_t get_raw_reverse();

@@ -64,12 +64,16 @@ ISR(INT3_vect) {
   uint16_t ticks = TCNT1;
   capture_edge(AUXILIARY, ticks, PIND & _BV(PD3));
 }
-#else
+#endif
+
 ISR(INT4_vect) {
   uint16_t ticks = TCNT1;
+#ifdef RX_FLYSKY
+  capture_edge(SW3, ticks, PINE & _BV(PE4));
+#else
   capture_edge(AUXILIARY, ticks, PINE & _BV(PE4));
-}
 #endif
+}
 
 void setup_pwm_receiver() {
   pinMode(48, INPUT);  // Steering, ICP5
@@ -89,15 +93,15 @@ void setup_pwm_receiver() {
   TIFR5 = _BV(ICF5);
   TIMSK5 |= _BV(ICIE5);
 
-  EICRB = _BV(ISC50);  // Interrupt on both edges
+  EICRB = _BV(ISC50) | _BV(ISC40);  // Interrupt on both edges
 #ifdef RX_FLYSKY
+  pinMode(2, INPUT_PULLUP);  // Optional SW3 signal, INT4
   pinMode(18, INPUT);  // VR1, INT3
   EICRA = _BV(ISC30);
-  EIFR = _BV(INTF5) | _BV(INTF3);
-  EIMSK = _BV(INT5) | _BV(INT3);
+  EIFR = _BV(INTF5) | _BV(INTF4) | _BV(INTF3);
+  EIMSK = _BV(INT5) | _BV(INT4) | _BV(INT3);
 #else
   pinMode(2, INPUT);   // Reverse, INT4
-  EICRB |= _BV(ISC40);
   EIFR = _BV(INTF5) | _BV(INTF4);
   EIMSK = _BV(INT5) | _BV(INT4);
 #endif
@@ -119,7 +123,7 @@ bool read_pwm_receiver() {
     }
     width = width >= 2 * PWM_MIN_US && width <= 2 * PWM_MAX_US ? (width + 1U) >> 1 : 0;
     receiver_pulses[channel] = width;
-    active &= width != 0;
+    active &= channel > AUXILIARY || width != 0;  // SW3 is telemetry only
   }
   return active;
 }

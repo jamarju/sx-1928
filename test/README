@@ -28,6 +28,7 @@ The first run downloads PlatformIO's SimAVR package and a Homebrew libelf bottle
 - VR1 = 0 with a displaced throttle.
 - Pedal pressed during KID arming.
 - Independent loss of CH1, CH2, CH3 and CH6.
+- SW3 telemetry for three pulse widths, with CH5 optional for arming and failsafe.
 - KID selected while the TX is off, including pedals pressed during recovery.
 - Incomplete pulses, out-of-range pulses and pulses long enough to wrap the 16-bit timer.
 - Steering disabled during arming, conflicting pedal inputs, and immediate stop on serial calibration or emergency stop.
@@ -41,18 +42,19 @@ SimAVR 1.8 does not faithfully model Timer2 phase-correct PWM waveforms. The tes
 Support the car with all wheels off the ground and keep the area clear. For the USB adapter used by this board, connect USB **with the car switched off first**, then power the car; connecting USB after car power-up may leave the adapter undetected. Start with pedals released, throttle centered and the TX off, then run:
 
 ```sh
-~/.platformio/penv/bin/python3 test/guided/run.py
+uv run --script test/guided/run.py
 ```
 
-Use `--port /dev/cu.usbserial-210` if automatic port detection is not sufficient. The assistant enables the existing debug telemetry and guides these tests:
+`uv` loads Rich and pyserial for this script. Use `--port /dev/cu.usbserial-210` to select the adapter manually. The terminal shows the current instruction, green check marks and a summary of all ten checks:
 
 1. Initial `WAIT_TX` and stationary outputs.
 2. Arming blocked with full throttle.
-3. Forward, reverse, left and right.
-4. Forward pedal in KID mode.
-5. TX-loss failsafe with steering disabled and drive ramped to zero.
-6. TX recovery with KID selected and a pedal pressed, requiring RC arming before KID control.
+3. VR1 between 45% and 55% for at least 0.4 seconds, using the calibrated speed limit from CH6. The car stays in RC with zero drive during this check.
+4. Forward, reverse, left and right, checked separately.
+5. Forward pedal in KID mode.
+6. TX-loss failsafe with steering disabled and drive ramped to zero.
+7. TX recovery with KID selected and a pedal pressed, requiring RC arming before KID control.
 
-Follow the on-screen instructions and answer `S` (yes) or `N` (no). Any mismatch, unexpected output or timeout aborts the sequence. The assistant sends `X`, which latches the firmware's emergency stop: drive output is set to zero immediately, steering is disabled and a reset is required before operating again. Abort is considered confirmed only when the Arduino prints its emergency-stop acknowledgment; otherwise the assistant instructs you to cut car power.
+Follow the on-screen instructions and answer `S` (yes) or `N` (no). A mismatch, unexpected output or timeout aborts the sequence. Once connected, the assistant sends `X`, which latches the firmware's emergency stop: drive output is set to zero immediately, steering is disabled and a reset is required before operating again. Abort is considered confirmed only when the Arduino prints its emergency-stop acknowledgment; otherwise the assistant instructs you to cut car power.
 
 Reports are written to `.pio/guided/report-YYYYMMDD-HHMMSS.txt`. After an abort, correct the problem and reset the Arduino before starting another run.

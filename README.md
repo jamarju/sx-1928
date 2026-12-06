@@ -42,7 +42,7 @@ This executes the production FlySky firmware in SimAVR, injects receiver PWM sig
 With the wheels off the ground, guided hardware tests are available through:
 
 ```sh
-~/.platformio/penv/bin/python3 test/guided/run.py
+uv run --script test/guided/run.py
 ```
 
 The serial command `X` immediately latches emergency stop (zero drive and disabled steering) until the Arduino is reset.
@@ -78,16 +78,17 @@ Alternatively, 2x 24V 40A 5-pin relays can be used instead of 1x each.
 
 ### FlySky FS-R11P
 
-Use the standard CH1/CH2 controls and assign **CH3 = SW1** and **CH6 = VR1** under `AUX.CH` if they are not already assigned. No endpoint changes are needed.
-
 | Receiver Channel | TX control | Function | Arduino Pin | Method |
 |------------------|------------|----------|-------------|--------|
 | **CH1** | Steering wheel | Steering | **Pin 48** | Timer5 Input Capture |
 | **CH2** | Throttle trigger | Signed throttle, neutral = 0 | **Pin 49** | Timer4 Input Capture |
 | **CH3** | SW1 | Out/off = RC; in/on = pedal | **Pin 3** | INT5 |
+| **CH5** | SW3 | Optional diagnostics only | **Pin 2** | INT4 |
 | **CH6** | VR1 | Maximum speed in RC and pedal modes | **Pin 18** | INT3 |
 
-Pin 2 and Futaba CH5 are not used by the FlySky driver. The trigger commands reverse directly below neutral; there is no separate reverse switch. VR1 is intentionally inverted in the driver to match its physical speed-control direction. The last 16 μs of travel at the zero-speed end command zero in both modes. Acceleration and deceleration ramps still apply.
+The trigger commands reverse directly below neutral. VR1 is intentionally inverted in the driver to match its physical speed-control direction. The last 16 μs of travel at the zero-speed end command zero in both modes. Acceleration and deceleration ramps still apply.
+
+Press `5` at 115200 baud to toggle CH5 pulse-width display. CH1, CH2, CH3 and CH6 govern control, arming and failsafe.
 
 ## Motor Control Output Pins
 
@@ -133,9 +134,15 @@ This is the relevant configuration for the Futaba T7C transmitter.
 
 ## FlySky FS-G7P+
 
-Keep PWM output, steering/throttle direction and endpoints at their defaults. Under `AUX.CH`, verify that **CH3 uses SW1** and **CH6 uses VR1**; assign them if necessary. Set `RX SET > FAILSAFE > PWM: OFF`. Do **not** use failsafe `ON`: fixed PWM values would look like a live transmitter to the Arduino.
+Keep PWM output and the default steering/throttle directions and endpoints. In `AUX.CH`, assign `CH3 = SW1`, `CH6 = VR1` and optionally `CH5 = SW3`.
 
-**Failsafe is mandatory:** with the car supported so its wheels cannot touch the ground, turn the transmitter off while testing. Loss of any required channel for 100 ms enters `WAIT_TX` and ramps the motor to zero. Repeat this test after binding, changing receiver settings, or updating firmware.
+### Bind in ANT 2 WAY and update firmware
+
+1. With the wheels raised and the car off, set `RX SET > BIND SET > RF STD` to `ANT 2 WAY` and select `START`.
+2. Hold **BIND** on the receiver while powering on the car. Release when the LED flashes quickly. A solid LED confirms the bind.
+3. Connect the transmitter to the computer by USB. In [FlySky Assistant](https://assistant.flyskytech.com/#/home), connect the transmitter and update the FS-R11P under **Receiver**.
+
+Set `RX SET > FAILSAFE > PWM` to `OFF` so pulses stop on signal loss. Test TX power-off with the wheels raised after binding, updating firmware or changing receiver settings.
 
 ### FlySky EEPROM calibration
 

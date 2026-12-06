@@ -110,6 +110,10 @@ class Simulation {
     if (avr_init(avr) != 0) throw Failure("avr_init failed");
     uint32_t uart_flags = 0;
     avr_ioctl(avr, AVR_IOCTL_UART_SET_FLAGS('0'), &uart_flags);
+    avr_irq_register_notify(avr_io_getirq(avr, AVR_IOCTL_UART_GETIRQ('0'), UART_IRQ_OUTPUT),
+                            [](avr_irq_t *, uint32_t value, void *output) {
+                              static_cast<std::string *>(output)->push_back(static_cast<char>(value));
+                            }, &serial_output_);
 
     std::vector<uint8_t> code = load_hex(hex_file);
     avr_loadcode(avr, code.data(), code.size(), 0);
@@ -123,6 +127,8 @@ class Simulation {
     channels_[TAKEOVER].irq = avr_io_getirq(avr, AVR_IOCTL_IOPORT_GETIRQ('E'), 5);
     channels_[SPEED].avr = avr;
     channels_[SPEED].irq = avr_io_getirq(avr, AVR_IOCTL_IOPORT_GETIRQ('D'), 3);
+    channels_[SW3].avr = avr;
+    channels_[SW3].irq = avr_io_getirq(avr, AVR_IOCTL_IOPORT_GETIRQ('E'), 4);
     for (PwmChannel &channel : channels_) {
       if (!channel.irq) throw Failure("Cannot resolve receiver pin IRQ");
     }
@@ -138,7 +144,7 @@ class Simulation {
     free(avr);
   }
 
-  enum Channel { STEERING, THROTTLE, TAKEOVER, SPEED };
+  enum Channel { STEERING, THROTTLE, TAKEOVER, SPEED, SW3 };
   enum State { WAIT_TX = 0, ARM_RC = 1, ARM_KID = 2, SWITCH_RC = 3, SWITCH_KID = 4, RC = 5, KID = 6 };
 
   void run_ms(uint32_t duration_ms) {
@@ -169,12 +175,14 @@ class Simulation {
     avr_raise_irq(avr_io_getirq(avr, AVR_IOCTL_UART_GETIRQ('0'), UART_IRQ_INPUT), command);
   }
 
+  const std::string &serial_output() const { return serial_output_; }
+
   void start_all() {
-    for (PwmChannel &channel : channels_) channel.start();
+    for (int channel = STEERING; channel <= SPEED; ++channel) channels_[channel].start();
   }
 
   void stop_all() {
-    for (PwmChannel &channel : channels_) channel.stop();
+    for (int channel = STEERING; channel <= SPEED; ++channel) channels_[channel].stop();
   }
 
   void pedal(bool forward, bool pressed) {
@@ -205,7 +213,8 @@ class Simulation {
   avr_t *avr = nullptr;
   uint16_t control_mode_addr_;
   std::array<uint16_t, 4> raw_addresses_;
-  PwmChannel channels_[4];
+  PwmChannel channels_[5];
+  std::string serial_output_;
 };
 
 void expect_state(Simulation &sim, uint8_t expected) {
@@ -554,6 +563,52 @@ void test_futaba_controls(Simulation &sim) {
   expect_stopped(sim);
 }
 
+void test_sw3_telemetry_only(Simulation &sim) {
+  arm_rc(sim);
+  sim.serial('5');
+  sim.run_ms(110);
+  if (sim.serial_output().find("5:SW3   N/A") == std::string::npos) {
+    throw Failure("debug key 5 should report SW3 without signal");
+  }
+
+  sim.start(Simulation::SW3);
+  for (uint16_t pulse : {1000, 1500, 2000}) {
+    size_t before = sim.serial_output().size();
+    sim.set(Simulation::SW3, pulse);
+    sim.run_ms(220);
+    const std::string &output = sim.serial_output();
+    size_t label = output.rfind("5:SW3");
+    unsigned measured;
+    if (label == std::string::npos || label < before ||
+        std::sscanf(output.c_str() + label, "5:SW3 %u", &measured) != 1 ||
+        abs((int)measured - pulse) > 16) {
+      throw Failure("expected SW3 pulse near " + std::to_string(pulse) + " us | " + output.substr(before));
+    }
+    expect_state(sim, Simulation::RC);
+    expect_stopped(sim);
+    expect_steering_disabled(sim);
+  }
+
+  sim.stop(Simulation::SW3);
+  size_t before = sim.serial_output().size();
+  sim.run_ms(220);
+  if (sim.serial_output().find("5:SW3   N/A", before) == std::string::npos) {
+    throw Failure("debug should report loss of SW3");
+  }
+  expect_state(sim, Simulation::RC);
+
+  sim.serial('5');
+  sim.run_ms(20);
+  before = sim.serial_output().size();
+  sim.start(Simulation::SW3);
+  sim.stop(Simulation::THROTTLE);
+  sim.run_ms(220);
+  expect_state(sim, Simulation::WAIT_TX);
+  if (sim.serial_output().find("5:SW3", before) != std::string::npos) {
+    throw Failure("debug key 5 should toggle SW3 output off");
+  }
+}
+
 void test_measurement_clean_pwm(Simulation &sim) {
   arm_rc(sim);
   sim.set(Simulation::SPEED, 1500);
@@ -614,6 +669,7 @@ const std::vector<TestCase> &tests() {
       {"steering_disabled_during_arming", test_steering_disabled_during_arming},
       {"kid_conflicting_pedals", test_kid_conflicting_pedals},
       {"serial_stop_and_calibration", test_serial_stop_and_calibration},
+      {"sw3_telemetry_only", test_sw3_telemetry_only},
       {"measurement_clean_pwm", test_measurement_clean_pwm},
       {"futaba_controls", test_futaba_controls},
   };
