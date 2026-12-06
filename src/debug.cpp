@@ -1,5 +1,5 @@
 #include "debug.h"
-#include "receiver_common.h"
+#include "receiver.h"
 #include "motors.h"
 #include "main.h"
 #include "version.h"

@@ -1,5 +1,5 @@
-#ifndef RECEIVER_COMMON_H
-#define RECEIVER_COMMON_H
+#ifndef RECEIVER_H
+#define RECEIVER_H
 
 #include <Arduino.h>
 

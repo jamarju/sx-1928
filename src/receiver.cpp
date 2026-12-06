@@ -1,4 +1,4 @@
-#include "receiver_common.h"
+#include "receiver.h"
 #include "debug.h"
 #include <avr/interrupt.h>
 #include <util/atomic.h>

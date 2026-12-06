@@ -1,4 +1,4 @@
-#include "receiver_common.h"
+#include "receiver.h"
 #include "debug.h"
 
 static bool tx_on;

@@ -1,6 +1,6 @@
 #include <Arduino.h>
 #include <avr/wdt.h>
-#include "receiver_common.h"
+#include "receiver.h"
 #include "motors.h"
 #include "debug.h"
 #include "main.h"
