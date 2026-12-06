@@ -113,8 +113,8 @@ All switches are active-low: pins float when inactive and pull to GND when activ
 
 | Function | Arduino Pin | AVR Pin | Signal Type | Logic |
 |----------|-------------|---------|-------------|-------|
-| **REV Pedal** | **Pin 26** | PA4 | Digital | LOW = reverse (active low) |
-| **FWD Pedal** | **Pin 27** | PA5 | Digital | LOW = forward (active low) |
+| **REV** | **Pin 26** | PA4 | Digital | LOW = pedal pressed with reverse selected |
+| **FWD** | **Pin 27** | PA5 | Digital | LOW = pedal pressed with forward selected |
 | **Speed Select** | **Pin 28** | PA6 | Digital | Firmware applies half the speed limit when D28 is LOW |
 
 # TX configuration
