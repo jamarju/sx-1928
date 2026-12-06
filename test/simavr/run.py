@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 from pathlib import Path
 import shutil
@@ -15,7 +16,6 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[2]
 WORK = ROOT / ".pio" / "simavr"
 SIMAVR_VERSION = "1.10800.0"
-ENVIRONMENT = "megaatmega2560_flysky"
 
 
 def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
@@ -68,7 +68,7 @@ def install_libelf() -> None:
             if len(parts) < 3:
                 continue
             member.name = str(Path(*parts[2:]))
-            bottle.extract(member, destination)
+            bottle.extract(member, destination, filter="data")
 
 
 def avr_nm() -> str:
@@ -92,12 +92,18 @@ def symbol_address(elf: Path, nm: str, symbol: str) -> int:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--futaba", action="store_true", help="run the Futaba receiver smoke test")
+    parser.add_argument("tests", nargs="*", help="test names (default: all for the selected receiver)")
+    args = parser.parse_args()
+    environment = "megaatmega2560" if args.futaba else "megaatmega2560_flysky"
+
     WORK.mkdir(parents=True, exist_ok=True)
     pio = pio_executable()
     install_simavr(pio)
     install_libelf()
 
-    run([pio, "run", "-e", ENVIRONMENT])
+    run([pio, "run", "-e", environment])
     runner = WORK / "sim_runner"
     simavr = ROOT / ".pio" / "tools" / "tool-simavr"
     libelf = ROOT / ".pio" / "libelf" / "lib" / "libelf.a"
@@ -113,22 +119,21 @@ def main() -> int:
             "-o", str(runner),
         ])
 
-    build = ROOT / ".pio" / "build" / ENVIRONMENT
+    build = ROOT / ".pio" / "build" / environment
     nm = avr_nm()
     address = symbol_address(build / "firmware.elf", nm, "control_mode")
-    raw_addresses = [
-        symbol_address(build / "firmware.elf", nm, symbol)
-        for symbol in ("steering_us", "throttle_us", "takeover_us", "max_throttle_us")
-    ]
+    raw_base = symbol_address(build / "firmware.elf", nm, "receiver_pulses")
+    raw_addresses = [raw_base + 2 * channel for channel in range(4)]
     names = subprocess.check_output([str(runner), "--list"], text=True).splitlines()
-    requested = set(sys.argv[1:])
+    names = [name for name in names if name.startswith("futaba_") == args.futaba]
+    requested = set(args.tests)
     unknown = requested.difference(names)
     if unknown:
         raise RuntimeError(f"Unknown tests: {', '.join(sorted(unknown))}")
     if requested:
         names = [name for name in names if name in requested]
 
-    suite = ET.Element("testsuite", name="simavr_flysky", tests=str(len(names)))
+    suite = ET.Element("testsuite", name=environment, tests=str(len(names)))
     failures = 0
     for name in names:
         started = time.monotonic()
@@ -146,10 +151,11 @@ def main() -> int:
             failure = ET.SubElement(case, "failure", message=output)
             failure.text = output
     suite.set("failures", str(failures))
-    ET.ElementTree(suite).write(WORK / "results.xml", encoding="utf-8", xml_declaration=True)
+    report = WORK / ("results-futaba.xml" if args.futaba else "results.xml")
+    ET.ElementTree(suite).write(report, encoding="utf-8", xml_declaration=True)
 
     print(f"\n{len(names)} tests, {failures} failures")
-    print(f"Report: {WORK / 'results.xml'}")
+    print(f"Report: {report}")
     return 1 if failures else 0
 
 

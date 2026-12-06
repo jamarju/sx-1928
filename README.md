@@ -74,7 +74,7 @@ Alternatively, 2x 24V 40A 5-pin relays can be used instead of 1x each.
 | **CH3**          | Throttle      | **Pin 49**  | Input Capture    | Analog      | 1100-1900μs → 255-0 (inverted) |
 | **CH5**          | Reverse       | **Pin 2**   | External Int     | Digital     | >1500μs = ON, ≤1500μs = OFF |
 | **CH6**          | Wired, ignored | **Pin 18**  | Not read         | Analog      | Unused |
-| **CH7**          | Takeover      | **Pin 3**   | External Int     | Digital     | ≤1500μs = ON, >1500μs = OFF |
+| **CH7**          | Takeover      | **Pin 3**   | External Int     | Digital     | <1600μs = RC, ≥1600μs = pedal |
 
 ### FlySky FS-R11P
 
@@ -87,7 +87,7 @@ Use the standard CH1/CH2 controls and assign **CH3 = SW1** and **CH6 = VR1** und
 | **CH3** | SW1 | Out/off = RC; in/on = pedal | **Pin 3** | INT5 |
 | **CH6** | VR1 | Maximum speed in RC and pedal modes | **Pin 18** | INT3 |
 
-Pin 2 and Futaba CH5 are not used by the FlySky driver. The trigger commands reverse directly below neutral; there is no separate reverse switch. VR1 is intentionally inverted in the driver to match its physical speed-control direction. VR1 = 0 inhibits throttle in both control modes, while the existing acceleration/deceleration ramps remain active.
+Pin 2 and Futaba CH5 are not used by the FlySky driver. The trigger commands reverse directly below neutral; there is no separate reverse switch. VR1 is intentionally inverted in the driver to match its physical speed-control direction. The last 16 μs of travel at the zero-speed end command zero in both modes. Acceleration and deceleration ramps still apply.
 
 ## Motor Control Output Pins
 
@@ -115,7 +115,7 @@ All switches are active-low: pins float when inactive and pull to GND when activ
 |----------|-------------|---------|-------------|-------|
 | **REV Pedal** | **Pin 26** | PA4 | Digital | LOW = reverse (active low) |
 | **FWD Pedal** | **Pin 27** | PA5 | Digital | LOW = forward (active low) |
-| **Speed Select** | **Pin 28** | PA6 | Digital | LOW = HI speed, HIGH = LO speed |
+| **Speed Select** | **Pin 28** | PA6 | Digital | Firmware applies half the speed limit when D28 is LOW |
 
 # TX configuration
 
@@ -147,7 +147,7 @@ Documented defaults (900/1500/2100 μs) are used until calibration is saved. Cal
 4. Release steering and throttle so both are centered, then send `k` to validate and save. Send `K` instead to cancel.
 5. Verify the printed values. Use debug keys `1`, `2`, `3` and `6` to inspect CH1, CH2, SW1 and VR1 respectively.
 
-The saved values survive power cycles. Invalid or cancelled calibration retains the previous values.
+The saved values survive power cycles. Invalid or cancelled calibration retains the previous values. After calibration, turn VR1 fully down and verify zero drive with the wheels raised in both RC and pedal modes.
 
 # Arming procedude
 
@@ -176,7 +176,7 @@ See [state_machine.md](doc/state_machine.md) for the state machine diagram and d
 - **Power off back EMF brake**: another relay brakes the car by shorting the motor terminals when the power is turned off. 
   - Note the car does not have mechanical brakes! This is a simple electrical brake that uses the back EMF of the motors to brake the car and only works in relatively flat terrain.
 - **Acceleration**: motors ramp up linearly to full speed in 5.0 seconds, and ramp down to 0 speed in 1.0 second to prevent passengers from being thrown forward/backward. Actual ramp rates are definable in `RAMP_UP_RATE` and `RAMP_DN_RATE`.
-- **Reversing while moving**: if you accidentally or intentionally reverse while the car is moving, the car will first slow down to a full stop, then speed up in the opposite direction following the above acceleration profile.
+- **Reversing while moving**: if you accidentally or intentionally reverse while the car is moving, the car will first slow down to a full stop and then ramp up in the opposite direction.
 - **Kid control disabled by default**: car starts in RC (takeover) mode after the TX is powered on and the arming sequence is completed. Only then can you switch to kid control mode turning switch B down.
 - **Arming procedure**: the car won't move until the arming sequence is completed:
   - Turn switch B up to take over (RC mode).
@@ -184,7 +184,7 @@ See [state_machine.md](doc/state_machine.md) for the state machine diagram and d
   - Pull throttle stick down to 0.
   - Arming is completed, now you can control the car with the transmitter or switch to kid control mode turning switch B down.
 - **Signal loss**: the car stops if the receiver signal is lost.
-  - FlySky: configure PWM failsafe `OFF` (or retain `NOT SET`) so channel pulses stop. The firmware requires steering, throttle, SW1 and VR1 activity and enters `WAIT_TX` after 100 ms without any required channel. The FS-R11P can emit neutral pulses during a cold start even with its LED slow-flashing; therefore neutral SW1 values (1200-1800 μs) are rejected as invalid instead of being interpreted as RC/KID. Test both cold start and TX power-off with the wheels off the ground.
+  - FlySky: configure PWM failsafe `OFF` so channel pulses stop. The firmware requires steering, throttle, SW1 and VR1 activity and enters `WAIT_TX` after 100 ms without a complete pulse on any required channel. An invalid pulse width also enters `WAIT_TX`. The FS-R11P can emit neutral pulses during a cold start even with its LED slow-flashing; therefore SW1 values strictly between 1200 and 1800 μs are rejected instead of being interpreted as RC/KID. Test both cold start and TX power-off with the wheels off the ground.
   - Futaba: fail-safe mode must be configured in the transmitter as described above.
   - Note: The Futaba T7C / R617FS pair don't have a way to notify signal loss. When configured in fail-safe mode, they will simply pull the throttle to 0 and all other channels keep their last value.
 - **Steering dead zone**: the steering stick has a dead zone around the center position to prevent motor movement when the stick is in the center position.

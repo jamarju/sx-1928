@@ -14,10 +14,10 @@ static struct {
   uint8_t control_mode : 1;
   uint8_t throttle : 1;
   uint8_t steering : 1;
-  uint8_t ch1 : 1;
-  uint8_t ch3 : 1;
-  uint8_t ch5 : 1;
-  uint8_t ch7 : 1;
+  uint8_t raw_steering : 1;
+  uint8_t raw_throttle : 1;
+  uint8_t raw_aux : 1;
+  uint8_t raw_takeover : 1;
 } debug_flags = {0, 0, 0, 0, 0, 0, 0};
 
 // Master pause flag
@@ -48,7 +48,7 @@ void print_help() {
     "Debug help:\n"
     "\n"
     "c - Toggle control mode display\n"
-    "t - Toggle throttle info (target, current, A1, A2, OCR2A)\n"
+    "t - Toggle throttle info (RC command, current, A1, A2, OCR2A)\n"
     "s - Toggle steering info\n"
     "1 - Toggle CH1 (steer) receiver info\n"
 #ifdef RX_FLYSKY
@@ -76,22 +76,22 @@ void process_debug_input() {
     case 'c': debug_flags.control_mode = !debug_flags.control_mode; break;
     case 't': debug_flags.throttle = !debug_flags.throttle; break;
     case 's': debug_flags.steering = !debug_flags.steering; break;
-    case '1': debug_flags.ch1 = !debug_flags.ch1; break;
+    case '1': debug_flags.raw_steering = !debug_flags.raw_steering; break;
 #ifdef RX_FLYSKY
-    case '2': debug_flags.ch3 = !debug_flags.ch3; break;
-    case '3': debug_flags.ch7 = !debug_flags.ch7; break;
-    case '6': debug_flags.ch5 = !debug_flags.ch5; break;
+    case '2': debug_flags.raw_throttle = !debug_flags.raw_throttle; break;
+    case '3': debug_flags.raw_takeover = !debug_flags.raw_takeover; break;
+    case '6': debug_flags.raw_aux = !debug_flags.raw_aux; break;
     case 'k':
-    case 'K': process_receiver_command(cmd); break;
+    case 'K': if (!emergency_stop) process_receiver_command(cmd); break;
 #else
-    case '3': debug_flags.ch3 = !debug_flags.ch3; break;
-    case '5': debug_flags.ch5 = !debug_flags.ch5; break;
-    case '7': debug_flags.ch7 = !debug_flags.ch7; break;
+    case '3': debug_flags.raw_throttle = !debug_flags.raw_throttle; break;
+    case '5': debug_flags.raw_aux = !debug_flags.raw_aux; break;
+    case '7': debug_flags.raw_takeover = !debug_flags.raw_takeover; break;
 #endif
     case ' ': debug_paused = !debug_paused; break;
     case 'X':
       emergency_stop = true;
-      update_motors(0);
+      stop_motors();
       disable_steering();
       Serial.println(F("EMERGENCY STOP: outputs disabled; reset required"));
       break;
@@ -115,8 +115,8 @@ void print_debug_status() {
   
   // Check if any debug output is enabled
   if (!debug_flags.control_mode && !debug_flags.throttle && !debug_flags.steering &&
-      !debug_flags.ch1 && !debug_flags.ch3 && !debug_flags.ch5 && 
-      !debug_flags.ch7) {
+      !debug_flags.raw_steering && !debug_flags.raw_throttle && !debug_flags.raw_aux &&
+      !debug_flags.raw_takeover) {
     return;
   }
   
@@ -144,11 +144,11 @@ void print_debug_status() {
   if (debug_flags.throttle) {
     if (need_separator) Serial.print(F(" | "));
     int16_t ramped = get_ramped_speed();
-    int16_t target_signed = get_throttle();
+    int16_t rc_command = is_tx_on() ? get_throttle() : 0;
     uint8_t a1 = digitalRead(22);
     uint8_t a2 = digitalRead(23);
-    sprintf(buf, "T:tgt=%4d cur=%4d A%d%d OCR2A=%3d", 
-            target_signed, ramped, a1, a2, OCR2A);
+    sprintf(buf, "T:rc=%4d cur=%4d A%d%d OCR2A=%3d",
+            rc_command, ramped, a1, a2, OCR2A);
     Serial.print(buf);
     need_separator = true;
   }
@@ -168,7 +168,7 @@ void print_debug_status() {
   bool tx_on = is_tx_on();
   
   // CH1 - Steering
-  if (debug_flags.ch1) {
+  if (debug_flags.raw_steering) {
     if (need_separator) Serial.print(F(" | "));
     if (tx_on) {
       sprintf(buf, "1:STEER %4uus (%3d)", get_raw_steering(), get_steering());
@@ -180,7 +180,7 @@ void print_debug_status() {
   }
   
   // Throttle
-  if (debug_flags.ch3) {
+  if (debug_flags.raw_throttle) {
     if (need_separator) Serial.print(F(" | "));
 #ifdef RX_FLYSKY
     const char *label = "2:THROT";
@@ -197,7 +197,7 @@ void print_debug_status() {
   }
 
   // Futaba reverse switch / FlySky VR1 speed limit
-  if (debug_flags.ch5) {
+  if (debug_flags.raw_aux) {
     if (need_separator) Serial.print(F(" | "));
 #ifdef RX_FLYSKY
     if (tx_on) {
@@ -217,7 +217,7 @@ void print_debug_status() {
   }
 
   // Takeover
-  if (debug_flags.ch7) {
+  if (debug_flags.raw_takeover) {
     if (need_separator) Serial.print(F(" | "));
 #ifdef RX_FLYSKY
     const char *label = "3:TAKEO";

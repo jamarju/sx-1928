@@ -1,6 +1,6 @@
 # SimAVR integration tests
 
-The FlySky integration suite runs the **production firmware ELF/HEX** in SimAVR. A native host runner injects 20 ms PWM frames into the actual Mega 2560 pin IRQs and inspects the control state, motor direction pins and `OCR2A/B` registers. No receiver or motor logic is reimplemented in the test runner.
+The FlySky integration suite runs the **production firmware HEX** in SimAVR. A native host runner injects 20 ms PWM frames into the actual Mega 2560 pin IRQs and inspects the control state, motor direction pins and `OCR2A/B` registers. No receiver or motor logic is reimplemented in the test runner.
 
 Run all tests:
 
@@ -12,9 +12,10 @@ Run selected tests:
 
 ```sh
 python3 test/simavr/run.py control_forward recovery_kid_requires_rc
+python3 test/simavr/run.py --futaba
 ```
 
-The runner builds `megaatmega2560_flysky`, starts each test with a fresh simulated AVR, prints expected/actual diagnostics on failure, and writes `.pio/simavr/results.xml`. Its exit status is nonzero if any test fails.
+The runner builds `megaatmega2560_flysky`, starts each test with a fresh simulated AVR, prints expected/actual diagnostics on failure, and writes `.pio/simavr/results.xml`. The Futaba smoke test uses `megaatmega2560` and writes `.pio/simavr/results-futaba.xml`. The exit status is nonzero if any test fails.
 
 The first run downloads PlatformIO's SimAVR package and a Homebrew libelf bottle into `.pio`; it does not install either package globally.
 
@@ -28,7 +29,9 @@ The first run downloads PlatformIO's SimAVR package and a Homebrew libelf bottle
 - Pedal pressed during KID arming.
 - Independent loss of CH1, CH2, CH3 and CH6.
 - KID selected while the TX is off, including pedals pressed during recovery.
-- Incomplete pulses during signal recovery.
+- Incomplete pulses, out-of-range pulses and pulses long enough to wrap the 16-bit timer.
+- Steering disabled during arming, conflicting pedal inputs, and immediate stop on serial calibration or emergency stop.
+- Futaba arming with the reverse switch, inverted throttle, pedal speed limit and pulse loss.
 - Clean-PWM measurement stability: Input Capture channels must remain within 1 μs; external-interrupt channels have a bounded 16 μs allowance for ISR latency. The runner prints the observed ranges.
 
 SimAVR 1.8 does not faithfully model Timer2 phase-correct PWM waveforms. The tests therefore assert the **OCR register values and direction pins**, not the generated output waveforms. Physical receiver failsafe behavior, wiring, actual wheel movement and steering direction still require guided hardware tests.
@@ -47,7 +50,7 @@ Use `--port /dev/cu.usbserial-210` if automatic port detection is not sufficient
 2. Arming blocked with full throttle.
 3. Forward, reverse, left and right.
 4. Forward pedal in KID mode.
-5. Emergency stop when the TX is switched off.
+5. TX-loss failsafe with steering disabled and drive ramped to zero.
 6. TX recovery with KID selected and a pedal pressed, requiring RC arming before KID control.
 
 Follow the on-screen instructions and answer `S` (yes) or `N` (no). Any mismatch, unexpected output or timeout aborts the sequence. The assistant sends `X`, which latches the firmware's emergency stop: drive output is set to zero immediately, steering is disabled and a reset is required before operating again. Abort is considered confirmed only when the Arduino prints its emergency-stop acknowledgment; otherwise the assistant instructs you to cut car power.

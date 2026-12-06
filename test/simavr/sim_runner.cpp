@@ -161,6 +161,14 @@ class Simulation {
   void stop(Channel channel) { channels_[channel].stop(); }
   void rising_only(Channel channel) { channels_[channel].rising_only(); }
 
+  void use_futaba_reverse_pin() {
+    channels_[SPEED].irq = avr_io_getirq(avr, AVR_IOCTL_IOPORT_GETIRQ('E'), 4);
+  }
+
+  void serial(char command) {
+    avr_raise_irq(avr_io_getirq(avr, AVR_IOCTL_UART_GETIRQ('0'), UART_IRQ_INPUT), command);
+  }
+
   void start_all() {
     for (PwmChannel &channel : channels_) channel.start();
   }
@@ -333,7 +341,7 @@ void test_startup_neutral_sw1_rejected(Simulation &sim) {
 void test_arming_zero_limit(Simulation &sim) {
   boot(sim);
   apply_neutral_rc(sim);
-  sim.set(Simulation::SPEED, 2100);  // Inverted VR1: zero
+  sim.set(Simulation::SPEED, 2092);  // Inverted VR1 at zero with an 8 us measurement error
   sim.set(Simulation::THROTTLE, 2100);
   sim.start_all();
   sim.run_ms(150);
@@ -344,6 +352,13 @@ void test_arming_zero_limit(Simulation &sim) {
   sim.run_ms(50);
   expect_state(sim, Simulation::RC);
   sim.set(Simulation::THROTTLE, 2100);
+  sim.run_ms(200);
+  expect_stopped(sim);
+
+  sim.set(Simulation::TAKEOVER, 2000);
+  sim.run_ms(50);
+  expect_state(sim, Simulation::KID);
+  sim.pedal(true, true);
   sim.run_ms(200);
   expect_stopped(sim);
 }
@@ -423,6 +438,122 @@ void test_recovery_incomplete_pulses(Simulation &sim) {
   expect_stopped(sim);
 }
 
+void test_invalid_pulse_rejected(Simulation &sim) {
+  arm_rc(sim);
+  sim.set(Simulation::THROTTLE, 2600);
+  sim.run_ms(50);
+  expect_state(sim, Simulation::WAIT_TX);
+  expect_stopped(sim);
+
+  // The next pulse wraps the 16-bit counter and would appear to be a valid width.
+  sim.rising_only(Simulation::THROTTLE);
+  sim.run_ms(34);
+  sim.stop(Simulation::THROTTLE);
+  sim.run_ms(30);
+  expect_state(sim, Simulation::WAIT_TX);
+  expect_stopped(sim);
+
+  sim.set(Simulation::THROTTLE, 1500);
+  sim.start(Simulation::THROTTLE);
+  sim.run_ms(40);
+  expect_state(sim, Simulation::RC);
+  expect_stopped(sim);
+}
+
+void test_steering_disabled_during_arming(Simulation &sim) {
+  arm_rc(sim);
+  sim.set(Simulation::STEERING, 2100);
+  sim.run_ms(50);
+  if (sim.steering_pwm() != 254) throw Failure("expected active steering before switching");
+
+  sim.pedal(true, true);
+  sim.set(Simulation::TAKEOVER, 2000);
+  sim.run_ms(50);
+  expect_state(sim, Simulation::ARM_KID);
+  expect_steering_disabled(sim);
+}
+
+void test_kid_conflicting_pedals(Simulation &sim) {
+  arm_rc(sim);
+  sim.set(Simulation::TAKEOVER, 2000);
+  sim.run_ms(50);
+  expect_state(sim, Simulation::KID);
+  sim.pedal(true, true);
+  sim.pedal(false, true);
+  sim.run_ms(200);
+  expect_stopped(sim);
+}
+
+void test_serial_stop_and_calibration(Simulation &sim) {
+  arm_rc(sim);
+  sim.set(Simulation::THROTTLE, 2100);
+  sim.set(Simulation::STEERING, 2100);
+  sim.run_ms(250);
+  if (sim.drive_pwm() == 0) throw Failure("expected active drive before calibration");
+
+  sim.serial('k');
+  sim.run_ms(35);
+  expect_state(sim, Simulation::WAIT_TX);
+  expect_stopped(sim);
+  expect_steering_disabled(sim);
+
+  sim.serial('K');
+  sim.run_ms(50);
+  expect_state(sim, Simulation::ARM_RC);
+  expect_stopped(sim);
+
+  sim.set(Simulation::THROTTLE, 1500);
+  sim.run_ms(50);
+  expect_state(sim, Simulation::RC);
+  sim.set(Simulation::THROTTLE, 2100);
+  sim.run_ms(250);
+  if (sim.drive_pwm() == 0) throw Failure("expected active drive before X");
+
+  sim.serial('X');
+  sim.run_ms(10);
+  expect_stopped(sim);
+  expect_steering_disabled(sim);
+  sim.run_ms(600);
+  expect_stopped(sim);
+  expect_steering_disabled(sim);
+}
+
+void test_futaba_controls(Simulation &sim) {
+  sim.use_futaba_reverse_pin();
+  boot(sim);
+  apply_neutral_rc(sim);
+  sim.set(Simulation::THROTTLE, 1900);
+  sim.set(Simulation::SPEED, 1900);  // CH5 reverse switch on
+  sim.start_all();
+  sim.run_ms(100);
+  expect_state(sim, Simulation::ARM_RC);
+  expect_stopped(sim);
+
+  sim.set(Simulation::SPEED, 1100);
+  sim.run_ms(50);
+  expect_state(sim, Simulation::RC);
+  sim.set(Simulation::THROTTLE, 1100);
+  sim.run_ms(200);
+  if (sim.drive_pwm() == 0 || (sim.porta() & 3) != 1) throw Failure("expected Futaba forward drive");
+
+  sim.set(Simulation::THROTTLE, 1900);
+  sim.set(Simulation::TAKEOVER, 1900);
+  sim.run_ms(500);
+  expect_state(sim, Simulation::KID);
+  sim.pedal(true, true);
+  sim.run_ms(150);
+  expect_stopped(sim);
+  sim.set(Simulation::THROTTLE, 1100);
+  sim.run_ms(200);
+  if (sim.drive_pwm() == 0 || (sim.porta() & 3) != 1) throw Failure("expected Futaba pedal drive");
+
+  sim.stop(Simulation::THROTTLE);
+  sim.run_ms(150);
+  expect_state(sim, Simulation::WAIT_TX);
+  expect_steering_disabled(sim);
+  expect_stopped(sim);
+}
+
 void test_measurement_clean_pwm(Simulation &sim) {
   arm_rc(sim);
   sim.set(Simulation::SPEED, 1500);
@@ -479,7 +610,12 @@ const std::vector<TestCase> &tests() {
       {"failsafe_ch6", test_failsafe_ch6},
       {"recovery_kid_requires_rc", test_recovery_kid_requires_rc},
       {"recovery_incomplete_pulses", test_recovery_incomplete_pulses},
+      {"invalid_pulse_rejected", test_invalid_pulse_rejected},
+      {"steering_disabled_during_arming", test_steering_disabled_during_arming},
+      {"kid_conflicting_pedals", test_kid_conflicting_pedals},
+      {"serial_stop_and_calibration", test_serial_stop_and_calibration},
       {"measurement_clean_pwm", test_measurement_clean_pwm},
+      {"futaba_controls", test_futaba_controls},
   };
   return cases;
 }

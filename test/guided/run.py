@@ -14,6 +14,10 @@ import time
 import serial
 
 ROOT = Path(__file__).resolve().parents[2]
+TELEMETRY = re.compile(
+    r"^C:(?P<state>[A-Z_]+) +\| T:[^|]*A(?P<a>[01]{2}) OCR2A= *(?P<drive>\d+)"
+    r" +\| S:[^|]*B(?P<b>[01]{2}) OCR2B= *(?P<steering>\d+)"
+)
 
 
 class TestFailure(RuntimeError):
@@ -24,7 +28,6 @@ class Guide:
     def __init__(self, port: str):
         self.telemetry = {}
         self.last_line = ""
-        self.frame = 0
         self.results = []
         self.current = "startup"
         self.report_dir = ROOT / ".pio" / "guided"
@@ -41,32 +44,23 @@ class Guide:
         self.port.write(command.encode("ascii"))
         self.port.flush()
 
-    def parse(self, line: str) -> bool:
-        self.last_line = line
-        if "C:" not in line:
+    def read_frame(self) -> bool:
+        raw = self.port.readline()
+        if not raw.endswith(b"\n"):
             return False
-        self.frame += 1
-        patterns = {
-            "state": r"C:([A-Z_]+)",
-            "drive": r"OCR2A=\s*(\d+)",
-            "steering": r"OCR2B=\s*(\d+)",
+        line = raw.decode("utf-8", errors="replace").strip()
+        match = TELEMETRY.match(line)
+        if not match:
+            return False
+        self.last_line = line
+        self.telemetry = {
+            "state": match["state"],
+            "drive": int(match["drive"]),
+            "steering": int(match["steering"]),
+            "a": tuple(map(int, match["a"])),
+            "b": tuple(map(int, match["b"])),
         }
-        for key, pattern in patterns.items():
-            match = re.search(pattern, line)
-            if match:
-                self.telemetry[key] = int(match.group(1)) if key != "state" else match.group(1)
-        for key, pattern in {"a": r"A(\d)(\d) OCR2A=", "b": r"B(\d)(\d) OCR2B="}.items():
-            match = re.search(pattern, line)
-            if match:
-                self.telemetry[key] = (int(match.group(1)), int(match.group(2)))
         return True
-
-    def read_for(self, seconds: float) -> None:
-        deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
-            line = self.port.readline().decode("utf-8", errors="replace").strip()
-            if line:
-                self.parse(line)
 
     def fresh(self) -> None:
         self.port.reset_input_buffer()
@@ -75,32 +69,29 @@ class Guide:
 
     def wait(self, predicate, expected: str, timeout: float = 6.0, unsafe=None):
         deadline = time.monotonic() + timeout
-        seen_frame = self.frame
         while time.monotonic() < deadline:
-            self.read_for(0.1)
-            if self.frame == seen_frame:
+            if not self.read_frame():
                 continue
-            seen_frame = self.frame
             if unsafe and unsafe(self.telemetry):
                 raise TestFailure(f"unsafe telemetry while waiting for {expected}: {self.last_line}")
             if predicate(self.telemetry):
-                return self.telemetry.copy()
+                return
         raise TestFailure(f"expected {expected}; last telemetry: {self.last_line}")
 
     def stationary(self, duration: float, allowed_states=None) -> None:
         deadline = time.monotonic() + duration
-        start_frame = seen_frame = self.frame
+        last_frame = None
         while time.monotonic() < deadline:
-            self.read_for(0.1)
-            if self.frame == seen_frame:
-                continue
-            seen_frame = self.frame
-            if self.telemetry.get("drive") != 0:
-                raise TestFailure(f"expected stationary wheels: {self.last_line}")
-            if allowed_states and self.telemetry.get("state") not in allowed_states:
-                raise TestFailure(f"unexpected state: {self.last_line}")
-        if self.frame == start_frame or self.telemetry.get("drive") != 0:
-            raise TestFailure(f"no fresh stationary telemetry: {self.last_line}")
+            if self.read_frame():
+                last_frame = time.monotonic()
+                if self.telemetry["drive"] != 0:
+                    raise TestFailure(f"expected stationary wheels: {self.last_line}")
+                if allowed_states and self.telemetry["state"] not in allowed_states:
+                    raise TestFailure(f"unexpected state: {self.last_line}")
+            if time.monotonic() - (last_frame or deadline - duration) > 0.3:
+                raise TestFailure(f"no fresh stationary telemetry: {self.last_line}")
+        if last_frame is None:
+            raise TestFailure("no stationary telemetry")
 
     def instruction(self, text: str) -> None:
         self.log(f"\n>>> {text}")
@@ -146,8 +137,7 @@ class Guide:
             f"OCR2A>0 and A={expected_pins}", timeout=10,
             unsafe=lambda t: t.get("drive", 0) > 0 and t.get("a") != expected_pins,
         )
-        self.instruction("Suelta el control AHORA y pulsa Enter inmediatamente.")
-        input()
+        self.action("Suelta el control AHORA.")
         self.wait_drive_zero()
         self.ask(f"¿Observaste movimiento {direction}?", True)
 
@@ -159,9 +149,8 @@ class Guide:
             f"active steering and B={expected_pins}", timeout=10,
             unsafe=lambda t: t.get("steering", 0) not in (0, 13, 255) and t.get("b") != expected_pins,
         )
-        self.instruction("Centra el volante AHORA y pulsa Enter inmediatamente.")
-        input()
-        self.wait(lambda t: t.get("steering") == 255, "steering disabled", timeout=2.0)
+        self.action("Centra el volante AHORA.")
+        self.wait(lambda t: t.get("steering") == 255 and t.get("b") == (1, 1), "steering disabled", timeout=2.0)
         self.ask(f"¿Observaste dirección a la {'izquierda' if left else 'derecha'}?", True)
 
     def abort(self, error: BaseException) -> None:
@@ -209,11 +198,11 @@ def run(guide: Guide) -> None:
     if input("Escribe LISTO para continuar: ").strip().upper() != "LISTO":
         raise TestFailure("safety confirmation rejected")
 
-    guide.read_for(1.0)
+    time.sleep(1.0)
     guide.fresh()
     guide.send("cts1236")
     guide.step("initial_wait_tx")
-    guide.read_for(0.5)
+    guide.wait(lambda _: True, "complete telemetry", timeout=1.0)
     if guide.telemetry.get("state") != "WAIT_TX":
         guide.action(
             f"El Arduino está recibiendo señal ({guide.last_line}). Apaga la TX y confirma "
@@ -257,15 +246,15 @@ def run(guide: Guide) -> None:
     guide.step("failsafe_tx_off")
     guide.action("Selecciona SW1=RC y centra el throttle.")
     guide.wait_state("RC")
-    guide.instruction("Aplica throttle de adelante y APAGA LA TX en cuanto observes movimiento.")
+    guide.instruction("Aplica throttle de adelante y mantén el gatillo hasta el aviso de apagar la TX.")
     guide.wait(
         lambda t: t.get("drive", 0) > 0 and t.get("a") == (1, 0),
         "forward drive before TX loss", timeout=10,
         unsafe=lambda t: t.get("drive", 0) > 0 and t.get("a") != (1, 0),
     )
-    guide.instruction("Apaga la TX AHORA si no lo has hecho.")
+    guide.instruction("Apaga la TX AHORA.")
     guide.wait_state("WAIT_TX")
-    guide.wait(lambda t: t.get("steering") == 255, "steering disabled")
+    guide.wait(lambda t: t.get("steering") == 255 and t.get("b") == (1, 1), "steering disabled")
     guide.wait_drive_zero()
     guide.ask("¿Se ha detenido el coche al apagar la TX?", True)
     guide.passed()
@@ -275,13 +264,7 @@ def run(guide: Guide) -> None:
         "Con la TX apagada selecciona SW1=KID y FWD en el coche. Mantén pisado el pedal, "
         "enciende la TX y espera a que el receptor tenga enlace."
     )
-    start = time.monotonic()
-    while time.monotonic() - start < 2:
-        guide.read_for(0.1)
-        if guide.telemetry.get("state") == "KID" or guide.telemetry.get("drive") != 0:
-            raise TestFailure(f"unsafe KID recovery: {guide.last_line}")
-    if guide.telemetry.get("state") not in ("WAIT_TX", "ARM_RC"):
-        raise TestFailure(f"expected WAIT_TX/ARM_RC after recovery: {guide.last_line}")
+    guide.stationary(2.0, {"WAIT_TX", "ARM_RC"})
     guide.ask("¿Han permanecido las ruedas detenidas?", True)
     guide.action("Suelta el pedal, selecciona SW1=RC y centra el throttle.")
     guide.wait_state("RC")

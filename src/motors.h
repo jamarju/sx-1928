@@ -6,9 +6,8 @@
 void setup_motors();
 void ramp_motors(int16_t speed);
 void update_steering(uint8_t steering);
-uint16_t get_ramped_speed();
-void update_motors(int16_t speed);
-void disable_motors();
+int16_t get_ramped_speed();
+void stop_motors();
 void disable_steering();
 
 #endif // MOTORS_H
