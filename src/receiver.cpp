@@ -1,222 +1,149 @@
 #include "receiver.h"
-#include <avr/io.h>
+#include "debug.h"
 #include <avr/interrupt.h>
+#include <util/atomic.h>
 
-// Pin assignments with logical names
-static const uint8_t STEERING_PIN = 48;      // ICP5 (Timer5) - Input Capture
-static const uint8_t THROTTLE_PIN = 49;      // ICP4 (Timer4) - Input Capture  
-static const uint8_t REVERSE_PIN = 2;        // INT4 - External Interrupt
-static const uint8_t TAKEOVER_PIN = 3;       // INT5 - External Interrupt
-static const uint8_t MAX_THROTTLE_PIN = 18;  // INT3 - External Interrupt
+static constexpr int16_t PWM_TIMEOUT_MS = 100;
+static constexpr uint16_t PWM_MIN_US = 700;
+static constexpr uint16_t PWM_MAX_US = 2300;
 
-// PWM signal loss detection (configurable timeout)
-static const uint16_t PWM_TIMEOUT_MS = 100;  // Signal loss timeout in milliseconds
+struct PulseCapture {
+  uint16_t rise_ticks;
+  uint16_t rise_ms;
+  uint16_t last_ms;
+  uint16_t width_ticks;
+  bool high;
+};
 
-// Steering: Timer5 Input Capture (pin 48)
-volatile uint16_t steering_t_rise = 0;
-volatile unsigned long steering_last_activity = 0;
+static volatile PulseCapture captures[PWM_INPUT_COUNT];
+uint16_t receiver_pulses[PWM_INPUT_COUNT];
 
-// Throttle: Timer4 Input Capture (pin 49)  
-volatile uint16_t throttle_t_rise = 0;
-volatile unsigned long throttle_last_activity = 0;
+// Arduino AVR updates this clock in the Timer0 ISR. Capture ISRs already run atomically.
+extern "C" volatile unsigned long timer0_millis;
 
-// Reverse: External interrupt (pin 2)
-volatile uint16_t reverse_t_rise = 0;
-volatile unsigned long reverse_last_activity = 0;
+static inline __attribute__((always_inline)) void capture_edge(PwmInput input, uint16_t ticks, bool rising) {
+  volatile PulseCapture &pulse = captures[input];
+  // Only short intervals are needed. The main loop clears expired samples.
+  const volatile uint8_t *clock = reinterpret_cast<const volatile uint8_t *>(&timer0_millis);
+  uint8_t low = clock[0];
+  uint16_t now = low | ((uint16_t)clock[1] << 8);
+  if (rising) {
+    pulse.rise_ticks = ticks;
+    pulse.rise_ms = now;
+    pulse.high = true;
+  } else if (pulse.high) {
+    pulse.high = false;
+    pulse.width_ticks = (uint16_t)(now - pulse.rise_ms) < 5 ? (uint16_t)(ticks - pulse.rise_ticks) : 0;
+    pulse.last_ms = now;
+  }
+}
 
-// Takeover: External interrupt (pin 3)
-volatile uint16_t takeover_t_rise = 0;
-volatile unsigned long takeover_last_activity = 0;
-
-// Final pulse width values in microseconds (written by ISRs, read by API)
-volatile uint16_t steering_us = 1500, throttle_us = 1500, reverse_us = 1500;
-volatile uint16_t takeover_us = 1500;
-
-// Timer4 Input Capture ISR (Throttle)
 ISR(TIMER4_CAPT_vect) {
-  throttle_last_activity = millis();    // Update activity timestamp
-  uint16_t t = ICR4;                    // latched timestamp at edge
-  if (TCCR4B & _BV(ICES4)) {            // was capturing RISING
-    throttle_t_rise = t;                // remember rising time
-    TCCR4B &= ~_BV(ICES4);              // next: capture FALLING
-  } else {                              // captured FALLING
-    uint16_t counts = (uint16_t)(t - throttle_t_rise); // auto handles wrap
-    throttle_us = (counts + 1) >> 1;    // Convert to microseconds immediately
-    TCCR4B |= _BV(ICES4);               // next: capture RISING
-  }
+  uint16_t ticks = ICR4;
+  bool rising = TCCR4B & _BV(ICES4);
+  TCCR4B ^= _BV(ICES4);
+  TIFR4 = _BV(ICF4);
+  capture_edge(PWM_D49, ticks, rising);
 }
 
-// Timer5 Input Capture ISR (Steering)
 ISR(TIMER5_CAPT_vect) {
-  steering_last_activity = millis();    // Update activity timestamp
-  uint16_t t = ICR5;                    // latched timestamp at edge
-  if (TCCR5B & _BV(ICES5)) {            // was capturing RISING
-    steering_t_rise = t;                // remember rising time
-    TCCR5B &= ~_BV(ICES5);              // next: capture FALLING
-  } else {                              // captured FALLING
-    uint16_t counts = (uint16_t)(t - steering_t_rise); // auto handles wrap
-    steering_us = (counts + 1) >> 1;    // Convert to microseconds immediately
-    TCCR5B |= _BV(ICES5);               // next: capture RISING
-  }
+  uint16_t ticks = ICR5;
+  bool rising = TCCR5B & _BV(ICES5);
+  TCCR5B ^= _BV(ICES5);
+  TIFR5 = _BV(ICF5);
+  capture_edge(PWM_D48, ticks, rising);
 }
 
-// External interrupt ISR for Reverse (INT4)
-ISR(INT4_vect) {
-  reverse_last_activity = millis();     // Update activity timestamp
-  uint16_t now = TCNT1;                 // Use Timer1 for timestamp
-  
-  if ((EICRB & (_BV(ISC41) | _BV(ISC40))) == (_BV(ISC41) | _BV(ISC40))) {  // was configured for RISING
-    reverse_t_rise = now;
-    // Switch to falling edge
-    EICRB &= ~(_BV(ISC41) | _BV(ISC40));
-    EICRB |= _BV(ISC41);  // falling edge (10)
-  } else {                              // was configured for FALLING
-    uint16_t counts = (uint16_t)(now - reverse_t_rise);
-    reverse_us = (counts + 1) >> 1;     // Convert to microseconds immediately
-    // Switch back to rising edge
-    EICRB &= ~(_BV(ISC41) | _BV(ISC40));
-    EICRB |= _BV(ISC41) | _BV(ISC40);  // rising edge (11)
-  }
-}
-
-// External interrupt ISR for Takeover (INT5) 
 ISR(INT5_vect) {
-  takeover_last_activity = millis();    // Update activity timestamp
-  uint16_t now = TCNT1;                 // Use Timer1 for timestamp
-  
-  if ((EICRB & (_BV(ISC51) | _BV(ISC50))) == (_BV(ISC51) | _BV(ISC50))) {  // was configured for RISING
-    takeover_t_rise = now;
-    // Switch to falling edge
-    EICRB &= ~(_BV(ISC51) | _BV(ISC50));
-    EICRB |= _BV(ISC51);  // falling edge (10)
-  } else {                              // was configured for FALLING
-    uint16_t counts = (uint16_t)(now - takeover_t_rise);
-    takeover_us = (counts + 1) >> 1;    // Convert to microseconds immediately
-    // Switch back to rising edge  
-    EICRB &= ~(_BV(ISC51) | _BV(ISC50));
-    EICRB |= _BV(ISC51) | _BV(ISC50);  // rising edge (11)
-  }
+  uint16_t ticks = TCNT1;
+  capture_edge(PWM_D3, ticks, PINE & _BV(PE5));
 }
 
-void setup_receiver() {
-  // Configure all input pins
-  pinMode(STEERING_PIN, INPUT);
-  pinMode(THROTTLE_PIN, INPUT);  
-  pinMode(REVERSE_PIN, INPUT);
-  pinMode(TAKEOVER_PIN, INPUT);
-  pinMode(MAX_THROTTLE_PIN, INPUT);
-  
-  // Initialize activity timestamps to expired state (prevents false positives at boot)
-  unsigned long expired = millis() - PWM_TIMEOUT_MS;
-  steering_last_activity = expired;
-  throttle_last_activity = expired;
-  reverse_last_activity = expired;
-  takeover_last_activity = expired;
-  
-  // Timer1: Reference timer for external interrupts (prescaler 8)
+ISR(INT3_vect) {
+  uint16_t ticks = TCNT1;
+  capture_edge(PWM_D18, ticks, PIND & _BV(PD3));
+}
+
+ISR(INT4_vect) {
+  uint16_t ticks = TCNT1;
+  capture_edge(PWM_D2, ticks, PINE & _BV(PE4));
+}
+
+void setup_pwm_receiver(uint8_t extra_interrupts) {
+  pinMode(48, INPUT);  // Steering, ICP5
+  pinMode(49, INPUT);  // Throttle, ICP4
+  pinMode(3, INPUT);   // Takeover, INT5
+
   TCCR1A = 0;
-  TCCR1B = _BV(CS11);
-  TCNT1 = 0;
-  
-  // Timer4: Input Capture for Throttle (prescaler 8, noise canceller)
+  TCCR1B = _BV(CS11);  // Half-microsecond ticks for external interrupts
+
   TCCR4A = 0;
   TCCR4B = _BV(CS41) | _BV(ICES4) | _BV(ICNC4);
-  TCNT4 = 0;
-  TIFR4 |= _BV(ICF4);
+  TIFR4 = _BV(ICF4);
   TIMSK4 |= _BV(ICIE4);
-  
-  // Timer5: Input Capture for Steering (prescaler 8, noise canceller)
+
   TCCR5A = 0;
-  TCCR5B = _BV(CS51) | _BV(ICES5) | _BV(ICNC5);  
-  TCNT5 = 0;
-  TIFR5 |= _BV(ICF5);
+  TCCR5B = _BV(CS51) | _BV(ICES5) | _BV(ICNC5);
+  TIFR5 = _BV(ICF5);
   TIMSK5 |= _BV(ICIE5);
-  
-  // External interrupts for remaining channels
-  // INT4 (pin 2) - Reverse
-  EICRB &= ~(_BV(ISC41) | _BV(ISC40));
-  EICRB |= _BV(ISC41) | _BV(ISC40);  // rising edge
-  EIFR = _BV(INTF4);
-  EIMSK |= _BV(INT4);
-  
-  // INT5 (pin 3) - Takeover  
-  EICRB &= ~(_BV(ISC51) | _BV(ISC50));
-  EICRB |= _BV(ISC51) | _BV(ISC50);  // rising edge
-  EIFR = _BV(INTF5);
-  EIMSK |= _BV(INT5);
-  
-  sei();
+
+  EICRB = _BV(ISC50) | _BV(ISC40);  // Interrupt on both edges
+  if (extra_interrupts & _BV(INT3)) EICRA = _BV(ISC30);
+  uint8_t enabled = _BV(INT5) | extra_interrupts;
+  EIFR = enabled;  // The pending flags and enable mask use the same bit positions.
+  EIMSK = enabled;
 }
 
-// Raw pulse width functions (returns microseconds - ISRs write directly to these)
-uint16_t get_raw_steering() {
-  return steering_us;
-}
-
-uint16_t get_raw_throttle() {
-  return throttle_us;
-}
-
-uint16_t get_raw_reverse() {
-  return reverse_us;
-}
-
-uint16_t get_raw_takeover() {
-  return takeover_us;
-}
-
-// Safe mapping function using Arduino's map() with clamping and optional inversion
-static uint8_t safe_map_to_255(uint16_t pulse_us, uint16_t min_us, uint16_t max_us, bool invert) {
-  long mapped = map((long)pulse_us, min_us, max_us, 0L, 255L);  // Use Arduino's map() for safe arithmetic
-  
-  // Clamp the result to 0-255 range
-  if (mapped < 0) mapped = 0;
-  if (mapped > 255) mapped = 255;
-  
-  // Apply inversion if requested
-  if (invert) mapped = 255 - mapped;
-  
-  return (uint8_t)mapped;
-}
-
-// Processed data functions
-uint8_t get_steering() {
-  return safe_map_to_255(steering_us, 1100, 1900, false);
-}
-
-uint8_t get_throttle() {
-  return safe_map_to_255(throttle_us, 1100, 1900, true);  // Inverted: 1100μs→255, 1900μs→0
-}
-
-bool get_reverse() {
-  return reverse_us > 1500;  // true if >1500us, false if <=1500us
-}
-
-bool get_takeover() {
-  return takeover_us < 1600;  // true if <1600us (RC mode), false if >=1600us (kids mode)
-}
-
-// TX status - returns true only if all 4 control channels are active
-bool is_tx_on() {
-  unsigned long now = millis();
-  noInterrupts();
-  bool all_active = (now - steering_last_activity) < PWM_TIMEOUT_MS &&
-                    (now - throttle_last_activity) < PWM_TIMEOUT_MS &&
-                    (now - reverse_last_activity) < PWM_TIMEOUT_MS &&
-                    (now - takeover_last_activity) < PWM_TIMEOUT_MS;
-  
-  // Refresh individual timestamps when inactive to handle millis() rollover
-  if (!all_active) {
-    unsigned long expired = now - PWM_TIMEOUT_MS;
-    if ((now - steering_last_activity) >= PWM_TIMEOUT_MS)
-      steering_last_activity = expired;
-    if ((now - throttle_last_activity) >= PWM_TIMEOUT_MS)
-      throttle_last_activity = expired;
-    if ((now - reverse_last_activity) >= PWM_TIMEOUT_MS)
-      reverse_last_activity = expired;
-    if ((now - takeover_last_activity) >= PWM_TIMEOUT_MS)
-      takeover_last_activity = expired;
+bool read_pwm_receiver(PwmInput required_aux) {
+  uint16_t now = millis();
+  // Both drivers use D2. D18 is the last slot and is only sampled when required.
+  for (uint8_t input = 0; input <= required_aux; ++input) {
+    volatile PulseCapture &pulse = captures[input];
+    uint16_t width;
+    ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+      // A capture between millis() and this read can be newer than now.
+      if ((int16_t)(now - pulse.last_ms) >= PWM_TIMEOUT_MS) {
+        pulse.width_ticks = 0;
+        if ((int16_t)(now - pulse.rise_ms) >= PWM_TIMEOUT_MS) pulse.high = false;
+      }
+      width = pulse.width_ticks;
+    }
+    width = width >= 2 * PWM_MIN_US && width <= 2 * PWM_MAX_US ? (width + 1U) >> 1 : 0;
+    receiver_pulses[input] = width;
   }
-  interrupts();
-  return all_active;
+  return receiver_pulses[PWM_D48] && receiver_pulses[PWM_D49] &&
+         receiver_pulses[PWM_D3] && receiver_pulses[required_aux];
+}
+
+uint16_t get_raw_steering() { return receiver_pulses[PWM_D48]; }
+uint16_t get_raw_throttle() { return receiver_pulses[PWM_D49]; }
+uint16_t get_raw_takeover() { return receiver_pulses[PWM_D3]; }
+
+static uint8_t debug_channels;
+
+void toggle_receiver_debug_channel(char key) {
+  if (key >= '1' && key <= '7') debug_channels ^= _BV(key - '1');
+}
+
+bool begin_receiver_debug_channel(char key, bool &has_fields) {
+  if (!(debug_channels & _BV(key - '1'))) return false;
+  begin_debug_field(has_fields);
+  return true;
+}
+
+void print_receiver_debug_number(PGM_P label, uint16_t pulse, int16_t value, uint8_t columns) {
+  char text[24];
+  if (is_tx_on()) {
+    PGM_P format = columns == 4 ? PSTR("%S %4uus (%4d)") : PSTR("%S %4uus (%3d)");
+    snprintf_P(text, sizeof(text), format, label, pulse, value);
+  } else {
+    snprintf_P(text, sizeof(text), PSTR("%S %4uus (N/A)"), label, pulse);
+  }
+  Serial.print(text);
+}
+
+void print_receiver_debug_switch(PGM_P label, uint16_t pulse, PGM_P value) {
+  char text[24];
+  snprintf_P(text, sizeof(text), PSTR("%S %4uus (%S)"), label, pulse, is_tx_on() ? value : PSTR("N/A"));
+  Serial.print(text);
 }

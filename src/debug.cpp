@@ -14,14 +14,19 @@ static struct {
   uint8_t control_mode : 1;
   uint8_t throttle : 1;
   uint8_t steering : 1;
-  uint8_t ch1 : 1;
-  uint8_t ch3 : 1;
-  uint8_t ch5 : 1;
-  uint8_t ch7 : 1;
-} debug_flags = {0, 0, 0, 0, 0, 0, 0};
+} debug_flags = {};
 
-// Master pause flag
 static bool debug_paused = false;
+static const DebugHooks *debug_hooks;
+
+void register_debug_hooks(const DebugHooks &hooks) {
+  debug_hooks = &hooks;
+}
+
+void begin_debug_field(bool &has_fields) {
+  if (has_fields) Serial.print(F(" | "));
+  has_fields = true;
+}
 
 // MOSTERRAK ASCII art logo in PROGMEM
 const char MOSTERRAK_LOGO[] PROGMEM = 
@@ -41,20 +46,20 @@ void setup_debug() {
 }
 
 
-void print_help() {
+static void print_help() {
   Serial.print(FPSTR(MOSTERRAK_LOGO));
   Serial.println(FPSTR(VERSION_INFO_STR));
   Serial.print(F("\n"
     "Debug help:\n"
     "\n"
     "c - Toggle control mode display\n"
-    "t - Toggle throttle info (target, current, A1, A2, OCR2A)\n"
+    "t - Toggle throttle info (RC command, current, A1, A2, OCR2A)\n"
     "s - Toggle steering info\n"
-    "1 - Toggle CH1 (steer) receiver info\n"
-    "3 - Toggle CH3 (throttle) receiver info\n"
-    "5 - Toggle CH5 (reverse) receiver info\n"
-    "7 - Toggle CH7 (takeover) receiver info\n"
+  ));
+  if (debug_hooks) debug_hooks->print_help();
+  Serial.print(F(
     "SPACE - Pause/resume debug output\n"
+    "X - Emergency stop (latched until reset)\n"
     "h - Show this help\n"
   ));
 }
@@ -67,15 +72,20 @@ void process_debug_input() {
     case 'c': debug_flags.control_mode = !debug_flags.control_mode; break;
     case 't': debug_flags.throttle = !debug_flags.throttle; break;
     case 's': debug_flags.steering = !debug_flags.steering; break;
-    case '1': debug_flags.ch1 = !debug_flags.ch1; break;
-    case '3': debug_flags.ch3 = !debug_flags.ch3; break;
-    case '5': debug_flags.ch5 = !debug_flags.ch5; break;
-    case '7': debug_flags.ch7 = !debug_flags.ch7; break;
     case ' ': debug_paused = !debug_paused; break;
+    case 'X':
+      emergency_stop = true;
+      stop_motors();
+      disable_steering();
+      Serial.println(F("EMERGENCY STOP: outputs disabled; reset required"));
+      break;
     case 'h':
     case 'H':
     case '?':
       print_help();
+      break;
+    default:
+      if (debug_hooks) debug_hooks->handle_command(cmd);
       break;
   }
 }
@@ -90,18 +100,12 @@ void print_debug_status() {
   if (now - last_print < PRINT_INTERVAL) return;
   last_print = now;
   
-  // Check if any debug output is enabled
-  if (!debug_flags.control_mode && !debug_flags.throttle && !debug_flags.steering &&
-      !debug_flags.ch1 && !debug_flags.ch3 && !debug_flags.ch5 && 
-      !debug_flags.ch7) {
-    return;
-  }
-  
   char buf[40];  // Reusable small buffer
-  bool need_separator = false;
+  bool has_fields = false;
   
   // Control mode
   if (debug_flags.control_mode) {
+    begin_debug_field(has_fields);
     const char* mode_str = "UNKNOWN";
     switch (control_mode) {
       case WAIT_TX: mode_str = "WAIT_TX"; break;
@@ -114,84 +118,30 @@ void print_debug_status() {
     }
     Serial.print(F("C:"));
     Serial.print(mode_str);
-    need_separator = true;
   }
   
   // Throttle info
   if (debug_flags.throttle) {
-    if (need_separator) Serial.print(F(" | "));
+    begin_debug_field(has_fields);
     int16_t ramped = get_ramped_speed();
-    uint8_t throttle_target = get_throttle();
-    bool reverse = get_reverse();
-    int16_t target_signed = reverse ? -throttle_target : throttle_target;
+    int16_t rc_command = is_tx_on() ? get_throttle() : 0;
     uint8_t a1 = digitalRead(22);
     uint8_t a2 = digitalRead(23);
-    sprintf(buf, "T:tgt=%4d cur=%4d A%d%d OCR2A=%3d", 
-            target_signed, ramped, a1, a2, OCR2A);
+    sprintf(buf, "T:rc=%4d cur=%4d A%d%d OCR2A=%3d",
+            rc_command, ramped, a1, a2, OCR2A);
     Serial.print(buf);
-    need_separator = true;
   }
   
   // Steering info
   if (debug_flags.steering) {
-    if (need_separator) Serial.print(F(" | "));
+    begin_debug_field(has_fields);
     uint8_t steer_in = get_steering();
     uint8_t b1 = digitalRead(24);
     uint8_t b2 = digitalRead(25);
     sprintf(buf, "S:in=%3d B%d%d OCR2B=%3d", steer_in, b1, b2, OCR2B);
     Serial.print(buf);
-    need_separator = true;
   }
   
-  // TX status and channels
-  bool tx_on = is_tx_on();
-  
-  // CH1 - Steering
-  if (debug_flags.ch1) {
-    if (need_separator) Serial.print(F(" | "));
-    if (tx_on) {
-      sprintf(buf, "1:STEER %4uus (%3d)", get_raw_steering(), get_steering());
-    } else {
-      sprintf(buf, "1:STEER %4uus (N/A)", get_raw_steering());
-    }
-    Serial.print(buf);
-    need_separator = true;
-  }
-  
-  // CH3 - Throttle
-  if (debug_flags.ch3) {
-    if (need_separator) Serial.print(F(" | "));
-    if (tx_on) {
-      sprintf(buf, "3:THROT %4uus (%3d)", get_raw_throttle(), get_throttle());
-    } else {
-      sprintf(buf, "3:THROT %4uus (N/A)", get_raw_throttle());
-    }
-    Serial.print(buf);
-    need_separator = true;
-  }
-  
-  // CH5 - Reverse
-  if (debug_flags.ch5) {
-    if (need_separator) Serial.print(F(" | "));
-    if (tx_on) {
-      sprintf(buf, "5:REV   %4uus (%s)", get_raw_reverse(), get_reverse() ? "ON " : "OFF");
-    } else {
-      sprintf(buf, "5:REV   %4uus (N/A)", get_raw_reverse());
-    }
-    Serial.print(buf);
-    need_separator = true;
-  }
-  
-  // CH7 - Takeover
-  if (debug_flags.ch7) {
-    if (need_separator) Serial.print(F(" | "));
-    if (tx_on) {
-      sprintf(buf, "7:TAKEO %4uus (%s)", get_raw_takeover(), get_takeover() ? "RC " : "KID");
-    } else {
-      sprintf(buf, "7:TAKEO %4uus (N/A)", get_raw_takeover());
-    }
-    Serial.print(buf);
-  }
-  
-  Serial.println();
+  if (debug_hooks) debug_hooks->print_status(has_fields);
+  if (has_fields) Serial.println();
 }

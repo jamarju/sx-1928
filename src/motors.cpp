@@ -76,64 +76,47 @@ void setup_motors() {
   disable_steering();
 }
 
+static void update_motors(int16_t speed);
+
 void ramp_motors(int16_t target_speed) {
   // Get elapsed time since last update
   unsigned long now = millis();
   unsigned long elapsed_ms = now - last_update_time;
   last_update_time = now;
   
-  // Clamp to 254 max - driver doesn't handle 255 correctly
-  if (target_speed < -254) target_speed = -254;
-  if (target_speed > 254) target_speed = 254;
+  // Reach zero under the deceleration limit before driving in the opposite direction.
+  float target = constrain(target_speed, -254, 254);
+  if ((current_speed > 0 && target < 0) || (current_speed < 0 && target > 0)) target = 0;
 
-  // Convert target to float and calculate elapsed time in seconds
-  float target_speed_f = (float)target_speed;
-  float elapsed_sec = elapsed_ms / 1000.0;
-  
-  // Apply ramping
-  if (current_speed < target_speed_f) {
-    if (current_speed > 0) {
-      // We are speeding up
-      current_speed += RAMP_UP_RATE * elapsed_sec;
-    } else {
-      // We are slowing down
-      current_speed += RAMP_DN_RATE * elapsed_sec;
-    }
-    if (current_speed > target_speed_f) {
-      current_speed = target_speed_f;  // Clamp to target
-    }
-  }
-  else if (current_speed > target_speed_f) {
-    if (current_speed > 0) {
-      // We are slowing down
-      current_speed -= RAMP_DN_RATE * elapsed_sec;
-    } else {
-      // We are speeding up (in reverse)
-      current_speed -= RAMP_UP_RATE * elapsed_sec;
-    }
-    if (current_speed < target_speed_f) {
-      current_speed = target_speed_f;  // Clamp to target
-    }
-  }
-  // else: already at target, no change needed
-  
+  float rate = abs(target) > abs(current_speed) ? RAMP_UP_RATE : RAMP_DN_RATE;
+  float step = rate * (elapsed_ms / 1000.0f);
+  if (current_speed < target) current_speed = min(target, current_speed + step);
+  else if (current_speed > target) current_speed = max(target, current_speed - step);
+
   // Apply to motors using the rounded ramped speed
   update_motors(get_ramped_speed());
 }
 
-uint16_t get_ramped_speed() {
+int16_t get_ramped_speed() {
   // Convert float speed to int16_t with rounding
   if (current_speed < 0) return (int16_t)(current_speed - 0.5);
   else return (int16_t)(current_speed + 0.5);
 }
 
+void stop_motors() {
+  current_speed = 0;
+  last_update_time = millis();
+  update_motors(0);
+}
+
+// Unused. Kept as a reference for the drive driver's high-impedance coast mode.
 void disable_motors() {
   digitalWrite(A1_PIN, HIGH);
   digitalWrite(A2_PIN, HIGH);
   OCR2A = 255;
 }
 
-void update_motors(int16_t speed) {
+static void update_motors(int16_t speed) {
   // Simply apply the requested speed and direction - no business logic
   
   if (speed == 0) {

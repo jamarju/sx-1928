@@ -6,3 +6,4 @@
 .DS_Store
 schematic/mosterrak-backups/*.zip
 schematic/*.bak
+__pycache__/

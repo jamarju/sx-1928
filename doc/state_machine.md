@@ -1,128 +1,42 @@
-# Mosterrak State Machine
+# Mosterrak state machine
 
-This document describes the control state machine for the Mosterrak system.
-
-## State Diagram
+## State diagram
 
 ```mermaid
----
-config:
-  theme: 'default'
----
 stateDiagram-v2
-    [*] --> WAIT_TX: Boot
-    
-    WAIT_TX --> TX_ON: TX powered on & takeover=RC
-    TX_ON --> WAIT_TX: TX lost
+    [*] --> WAIT_TX: Boot or reset
+    WAIT_TX --> CONTROL: TX usable and RC selected
+    CONTROL --> WAIT_TX: TX unusable
 
-    state TX_ON {
-        direction LR
-        [*] --> RC_MODE
-        
-        RC_MODE --> KID_MODE: Takeover to KID
-        KID_MODE --> RC_MODE: Takeover to RC
-
-        state RC_MODE {
-            [*] --> SWITCHING_TO_REMOTE_CONTROL
-            SWITCHING_TO_REMOTE_CONTROL --> ARMING_REMOTE_CONTROL: Motors stopped
-            ARMING_REMOTE_CONTROL --> REMOTE_CONTROL: Throttle=0 & No reverse & Takeover=RC
-        }
-
-        state KID_MODE {
-            [*] --> SWITCHING_TO_KID_CONTROL
-            SWITCHING_TO_KID_CONTROL --> ARMING_KID_CONTROL: Motors stopped
-            ARMING_KID_CONTROL --> KID_CONTROL: Pedals neutral & Takeover=KID
-        }
+    CONTROL: Arming, switching and driving
+    state CONTROL {
+        [*] --> ARMING_REMOTE_CONTROL
+        ARMING_REMOTE_CONTROL --> REMOTE_CONTROL: Drive zero, RC selected, RC ready
+        REMOTE_CONTROL --> SWITCHING_TO_KID_CONTROL: Select KID
+        SWITCHING_TO_KID_CONTROL --> ARMING_KID_CONTROL: Drive zero
+        ARMING_KID_CONTROL --> KID_CONTROL: Drive zero and pedal released
+        KID_CONTROL --> SWITCHING_TO_REMOTE_CONTROL: Select RC
+        ARMING_KID_CONTROL --> SWITCHING_TO_REMOTE_CONTROL: Select RC
+        SWITCHING_TO_KID_CONTROL --> SWITCHING_TO_REMOTE_CONTROL: Select RC
+        SWITCHING_TO_REMOTE_CONTROL --> SWITCHING_TO_KID_CONTROL: Select KID
+        SWITCHING_TO_REMOTE_CONTROL --> ARMING_REMOTE_CONTROL: Drive zero
     }
 ```
 
-## State Descriptions
+The outer group shares the `is_tx_on()` check. The seven named states inside and outside it are the values of [`ControlMode`](../src/main.h). The transitions follow [`loop()`](../src/main.cpp).
 
-### WAIT_TX
-- **Purpose**: Initial safe state, waiting for TX to be powered on. Motors are stopped and system is waiting for all 4 PWM channels to become active.
-- **Previous state/s**: 
-  - Boot (initial state)
-  - Any state (when TX signal is lost)
-- **Transitions**:
-  - TX powered on (all 4 channels active) → `ARMING_REMOTE_CONTROL`
+- **TX usability** requires four fresh, valid PWM inputs. Each required input times out after 100 ms without a complete pulse. FlySky also rejects neutral SW1 pulses and reports TX unusable while calibrating. An unusable TX takes priority over takeover changes and sends every control state to `WAIT_TX`. A usable TX with KID selected leaves `WAIT_TX` waiting for RC selection.
+- **Takeover changes** take priority over the per-state checks. A change to RC or KID first selects that mode's switching state. If drive is already zero, that switching state advances to arming in the same loop iteration. In `ARMING_REMOTE_CONTROL`, changing the switch to KID leaves the state waiting for RC selection.
+- **Drive zero** means the ramped drive command is zero. In `WAIT_TX`, switching and arming, the firmware targets zero drive and disables steering while it remains in those states.
+- **RC ready** means the FlySky trigger is within 25 μs of its calibrated center, regardless of VR1, or the Futaba throttle command is zero with reverse off.
+- **Pedal released** means both `FWD` and `REV` inputs are inactive. Both are wired through the same pedal, so releasing it satisfies this check in either direction lever position.
+- **Emergency stop** immediately zeros drive and disables steering. While latched, the loop skips state transitions until reset. Starting FlySky calibration also zeros drive and disables steering immediately and holds the machine in `WAIT_TX` until calibration ends.
 
-### ARMING_REMOTE_CONTROL
-- **Purpose**: Safety check before entering RC control mode. System waits for operator to set safe input conditions (throttle at zero, no reverse) before allowing RC control. Car always boots into this mode for safety.
-- **Previous state/s**:
-  - `WAIT_TX` (when TX powers on)
-  - `SWITCHING_TO_REMOTE_CONTROL` (when motors fully stopped)
-- **Transitions**:
-  - Throttle == 0 AND reverse switch OFF AND motors stopped AND takeover switch == RC → `REMOTE_CONTROL`
-  - Takeover switch changed to KID → `SWITCHING_TO_KID_CONTROL`
-  - TX signal lost → `WAIT_TX`
+## RC and KID drive control
 
-### ARMING_KID_CONTROL
-- **Purpose**: Safety check before entering kid control mode. System waits for both pedals to be in neutral position before allowing kid control.
-- **Previous state/s**:
-  - `SWITCHING_TO_KID_CONTROL` (when motors fully stopped)
-- **Transitions**:
-  - Forward pedal OFF AND reverse pedal OFF AND motors stopped AND takeover switch == KID → `KID_CONTROL`
-  - Takeover switch changed to RC → `SWITCHING_TO_REMOTE_CONTROL`
-  - TX signal lost → `WAIT_TX`
+| Armed state | Drive magnitude and direction |
+| --- | --- |
+| `REMOTE_CONTROL` | Futaba uses the transmitter throttle stick and reverse switch. FlySky uses the signed transmitter trigger, with VR1 limiting its maximum magnitude. |
+| `KID_CONTROL` | Exactly one direction input (`FWD` or `REV`) must be active. It selects forward or reverse, using the transmitter's speed limit (Futaba throttle stick or FlySky VR1). The onboard low-speed selector halves that limit. If both inputs are active or both are inactive, drive ramps toward zero. |
 
-### SWITCHING_TO_REMOTE_CONTROL
-- **Purpose**: Safe transition to RC mode by ramping motors down to zero first. Prevents sudden motor behavior when switching modes.
-- **Previous state/s**:
-  - `KID_CONTROL` (takeover switch changed to RC)
-  - `ARMING_KID_CONTROL` (takeover switch changed to RC)
-  - `SWITCHING_TO_KID_CONTROL` (takeover switch changed back to RC)
-- **Transitions**:
-  - Motors fully stopped (ramped_speed == 0) → `ARMING_REMOTE_CONTROL`
-  - Takeover switch changed to KID → `SWITCHING_TO_KID_CONTROL`
-  - TX signal lost → `WAIT_TX`
-
-### SWITCHING_TO_KID_CONTROL
-- **Purpose**: Safe transition to kid mode by ramping motors down to zero first. Prevents sudden motor behavior when switching modes.
-- **Previous state/s**:
-  - `REMOTE_CONTROL` (takeover switch changed to KID)
-  - `ARMING_REMOTE_CONTROL` (takeover switch changed to KID)
-  - `SWITCHING_TO_REMOTE_CONTROL` (takeover switch changed back to KID)
-- **Transitions**:
-  - Motors fully stopped (ramped_speed == 0) → `ARMING_KID_CONTROL`
-  - Takeover switch changed to RC → `SWITCHING_TO_REMOTE_CONTROL`
-  - TX signal lost → `WAIT_TX`
-
-### REMOTE_CONTROL
-- **Purpose**: Active RC control operation. Operator has full control of throttle, reverse, and steering via the RC transmitter.
-- **Previous state/s**:
-  - `ARMING_REMOTE_CONTROL` (successfully armed)
-- **Transitions**:
-  - Takeover switch changed to KID → `SWITCHING_TO_KID_CONTROL`
-  - TX signal lost → `WAIT_TX`
-
-### KID_CONTROL
-- **Purpose**: Active kid control operation. Kid has control via pedals (FWD/REV) and speed selector. Steering is controlled by RC transmitter (allows parent to steer). The RC throttle stick sets the maximum pedal speed, so pulling the throttle down commands zero speed.
-- **Previous state/s**:
-  - `ARMING_KID_CONTROL` (successfully armed)
-- **Transitions**:
-  - Takeover switch changed to RC → `SWITCHING_TO_REMOTE_CONTROL`
-  - TX signal lost → `WAIT_TX`
-
-## Common Transitions (Highest Priority)
-
-These transitions override all state-specific transitions:
-
-1. **TX Loss** (checked first): Any state → `WAIT_TX`
-   - Condition: Any of the 5 PWM channels times out (>100ms without signal edge)
-   - Motors immediately begin ramping down to 0
-
-2. **Takeover Change** (checked second): Most states → `SWITCHING_TO_*`
-   - Condition: Takeover switch position changes from previous loop
-   - Direction: RC mode → `SWITCHING_TO_REMOTE_CONTROL`, KID mode → `SWITCHING_TO_KID_CONTROL`
-   - Exception: Not checked in `WAIT_TX` state
-
-## Safety Features
-
-1. **Always Boot to RC Mode**: Car always starts in `ARMING_REMOTE_CONTROL` for safety, regardless of takeover switch position
-2. **PWM Timeout**: All 5 channels must be active (signal within 100ms) for TX to be considered "on"
-3. **Motor Ramping**: State changes that stop motors use ramping for smooth deceleration
-4. **Arming Required**: Both control modes require specific safe input conditions before activation
-5. **Switching States**: Mode changes always go through switching states to stop motors first
-6. **TX Loss Priority**: TX signal loss takes absolute priority and immediately starts shutdown sequence
-7. **Mode Lock**: Arming states verify takeover switch position matches target mode before completing transition
-
+The transmitter controls steering in both armed states. Both use the same drive ramping and receiver-validity checks.

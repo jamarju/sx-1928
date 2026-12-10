@@ -3,22 +3,32 @@
 
 #include <Arduino.h>
 
-// Initialize the PWM receiver system
+// Control API implemented by the receiver selected at build time.
 void setup_receiver();
-
-// Raw pulse width functions (returns microseconds)
-uint16_t get_raw_steering();    // Pin 48 - CH1 analog
-uint16_t get_raw_throttle();    // Pin 49 - CH3 analog  
-uint16_t get_raw_reverse();     // Pin 2  - CH5 digital
-uint16_t get_raw_takeover();    // Pin 3  - CH7 digital
-
-// Processed data functions
-uint8_t get_steering();         // 0-255 (1100-1900us mapped)
-uint8_t get_throttle();         // 0-255 (1100-1900us mapped, inverted)
-bool get_reverse();             // true if >1500us, false if <=1500us
-bool get_takeover();            // true if <1600us (RC mode), false if >=1600us (kids mode)
-
-// TX status - returns true only if all 4 control channels are active
+void update_receiver();
 bool is_tx_on();
+uint8_t get_steering();
+int16_t get_throttle();
+uint8_t get_max_throttle();
+bool ready_to_arm_rc();
+bool get_takeover();  // true = RC mode, false = KID mode
 
-#endif // RECEIVER_H
+// Capture slots are named for Arduino pins, independent of receiver channels.
+enum PwmInput {
+  PWM_D48, PWM_D49, PWM_D3, PWM_D2, PWM_D18, PWM_INPUT_COUNT
+};
+extern uint16_t receiver_pulses[PWM_INPUT_COUNT];
+
+void setup_pwm_receiver(uint8_t extra_interrupts);
+bool read_pwm_receiver(PwmInput required_aux);
+uint16_t get_raw_steering();
+uint16_t get_raw_throttle();
+uint16_t get_raw_takeover();
+
+// Shared serial telemetry formatting. Driver hooks choose keys and labels.
+void toggle_receiver_debug_channel(char key);
+bool begin_receiver_debug_channel(char key, bool &has_fields);
+void print_receiver_debug_number(PGM_P label, uint16_t pulse, int16_t value, uint8_t columns = 3);
+void print_receiver_debug_switch(PGM_P label, uint16_t pulse, PGM_P value);
+
+#endif
